@@ -38,11 +38,17 @@ module InstalledDependents
 
   # The names of the runtime dependencies of `formulae` and of the build
   # dependencies in {build_dependents_by_name}.
-  sig { params(formulae: T::Array[Formula], installed: T::Array[Formula]).returns(T::Set[String]) }
-  def names_of_dependencies_to_keep(formulae, installed)
-    build_dependents_by_name(formulae, installed).keys
-                                                 .to_set
-                                                 .merge(formulae.flat_map(&:installed_runtime_dependency_names))
+  sig {
+    params(formulae: T::Array[Formula], installed: T::Array[Formula], kegs_by_full_name: T::Hash[String, Keg])
+      .returns(T::Set[String])
+  }
+  def names_of_dependencies_to_keep(formulae, installed, kegs_by_full_name: {})
+    names = build_dependents_by_name(formulae, installed, kegs_by_full_name:).keys.to_set
+    formulae.each do |formula|
+      keg = kegs_by_full_name[formula.full_name] unless kegs_by_full_name.empty?
+      names.merge(keg ? formula.installed_runtime_dependency_names(keg) : formula.installed_runtime_dependency_names)
+    end
+    names
   end
 
   # The names of the build dependencies to keep, each with the names of the
@@ -51,17 +57,23 @@ module InstalledDependents
   # always kept, as a bottle may not be usable by the next upgrade and they
   # take a while to install again.
   sig {
-    params(formulae: T::Array[Formula], installed: T::Array[Formula], removed_kegs: T::Array[Keg])
+    params(formulae: T::Array[Formula], installed: T::Array[Formula], removed_kegs: T::Array[Keg],
+           kegs_by_full_name: T::Hash[String, Keg])
       .returns(T::Hash[String, T::Array[String]])
   }
-  def build_dependents_by_name(formulae, installed, removed_kegs: [])
+  def build_dependents_by_name(formulae, installed, removed_kegs: [], kegs_by_full_name: {})
     dependents = T.let({}, T::Hash[String, T::Array[String]])
     names_by_dependency = T.let({}, T::Hash[String, T::Array[String]])
-    built_from_source_names = installed.reject { |f| f.any_installed_keg&.tab&.poured_from_bottle }
+    selected_keg = lambda do |formula|
+      next formula.any_installed_keg if kegs_by_full_name.empty?
+
+      kegs_by_full_name.fetch(formula.full_name) { formula.any_installed_keg }
+    end
+    built_from_source_names = installed.reject { |f| selected_keg.call(f)&.tab&.poured_from_bottle }
                                        .flat_map(&:possible_names)
                                        .to_set
     formulae.each do |formula|
-      keg = formula.any_installed_keg
+      keg = selected_keg.call(formula)
       # Read the install receipt that is left once `removed_kegs` are gone.
       keg = (formula.installed_kegs - removed_kegs).last if keg && removed_kegs.include?(keg)
       tab = keg&.tab

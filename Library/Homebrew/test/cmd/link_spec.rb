@@ -11,8 +11,20 @@ RSpec.describe Homebrew::Cmd::Link do
 
   it_behaves_like "parseable arguments"
 
+  it "rejects an inherited keg before linking anything" do
+    keg = instance_double(Keg, to_path: HOMEBREW_CELLAR/"foo/1.0")
+    cmd = described_class.new(["foo"])
+    allow(cmd.args.named).to receive(:to_kegs_to_casks).and_return([[keg], []])
+    allow(Homebrew::Overlay).to receive(:inherited_keg?).with(keg.to_path).and_return(true)
+    allow(Homebrew::Overlay).to receive(:base_prefix).and_return(Pathname("/home/linuxbrew/.linuxbrew"))
+    expect(keg).not_to receive(:link)
+
+    expect { cmd.run }.to raise_error(Homebrew::Overlay::InheritedKegError)
+  end
+
   def link_command(keg, keg_only:)
     cmd = described_class.new([keg.name])
+    allow(keg).to receive(:to_path).and_return(keg.rack/"1.0")
     allow(cmd.args.named).to receive(:to_kegs_to_casks).and_return([[keg], []])
     allow(Formulary).to receive(:keg_only?).with(keg.rack).and_return(keg_only)
     allow(keg).to receive(:lock).and_yield

@@ -99,6 +99,17 @@ RSpec.describe InstalledDependents do
       tab_dependencies(keg, deps, homebrew_version: "1.1.5")
     end
 
+    specify "a local replacement can be removed when an administrator fallback remains" do
+      dependent = setup_test_keg("bar", "1.0") do
+        T.bind(self, T.class_of(Formula))
+        depends_on "foo"
+      end
+      tab_dependencies dependent, [{ "full_name" => "foo", "version" => "1.0" }]
+      allow(Homebrew::Overlay).to receive(:base_formula_available?).with("foo").and_return(true)
+
+      expect(described_class.find_some_installed_dependents([keg])).to be_nil
+    end
+
     context "with no Tap in Tab" do
       let!(:tap_dep) { setup_test_keg("baz", "1.0") }
 
@@ -838,6 +849,14 @@ RSpec.describe InstalledDependents do
       described_class.prune_stale_dependencies(Formula.installed)
 
       expect(receipt_dependencies).to eq(["baz"])
+    end
+
+    it "preserves the receipt of an inherited keg when pruning dependencies" do
+      allow(Homebrew::Overlay).to receive(:inherited_keg?) { |path| path.to_s == dependent_keg.to_path }
+
+      described_class.prune_stale_dependencies(Formula.installed)
+
+      expect(receipt_dependencies).to eq(%w[baz foo])
     end
 
     it "stops counting the dependent without writing its receipt in a dry run" do

@@ -102,6 +102,8 @@ module InstalledDependents
     # Share the linkage cache across kegs that need checking.
     CacheStoreDatabase.use(:linkage) do
       candidates.each do |dependent, keg, tab_dependencies, undeclared|
+        next if Homebrew::Overlay.inherited_keg?(keg.to_path)
+
         stale_names = undeclared.reject { |name| declared_somewhere.include?(name) }
                                 .select { |name| (HOMEBREW_PREFIX/"opt"/name).directory? }
         next if stale_names.empty? || keg.version != dependent.pkg_version

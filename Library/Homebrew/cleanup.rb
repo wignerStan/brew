@@ -8,6 +8,7 @@ require "utils/path"
 require "installed_dependents"
 require "package_manager_cache"
 require "stringio"
+require "overlay"
 
 require "formula"
 
@@ -566,7 +567,7 @@ module Homebrew
       formula.eligible_kegs_for_cleanup(quiet:)
              .each { |keg| cleanup_keg(keg) }
       cleanup_cache_entries(formula_cache_paths(formula), type: nil, cleanup_unreferenced:)
-      rm_ds_store([formula.rack]) if ds_store
+      rm_ds_store([formula.rack]) if ds_store && !Homebrew::Overlay.inherited_rack?(formula.rack)
       cleanup_cache_db(formula.rack) if cache_db
       cleanup_lockfiles(FormulaLock.new(formula.name).path)
     end
@@ -580,6 +581,8 @@ module Homebrew
 
     sig { params(keg: Keg).void }
     def cleanup_keg(keg)
+      return if Homebrew::Overlay.inherited_keg?(keg.to_path)
+
       cleanup_path(Pathname.new(keg)) { keg.uninstall(raise_failures: true) }
     rescue Errno::EACCES, Errno::ENOTEMPTY => e
       opoo e.message
@@ -615,6 +618,8 @@ module Homebrew
       return unless HOMEBREW_CELLAR.directory?
 
       HOMEBREW_CELLAR.glob("*/*.reinstall").each do |reinstall_keg|
+        next if Homebrew::Overlay.inherited_keg?(reinstall_keg)
+
         cleanup_path(reinstall_keg) { FileUtils.rm_r(reinstall_keg) }
       end
     end
@@ -1017,6 +1022,12 @@ module Homebrew
       puts "from #{HOMEBREW_PREFIX}"
     end
 
+    sig { params(formula: Formula).returns(T::Array[Keg]) }
+    def self.private_kegs(formula)
+      formula.installed_kegs.reject { |keg| Homebrew::Overlay.inherited_keg?(keg.to_path) }
+    end
+    private_class_method :private_kegs
+
     # The formulae that {.autoremove} removes.
     sig {
       params(
@@ -1054,12 +1065,35 @@ module Homebrew
         end
       end
 
-      removable_formulae = Utils::Autoremove.removable_formulae(formulae, casks)
-      if (candidate_kegs = removable_formulae.filter_map(&:any_installed_keg).presence) &&
+      if Homebrew::Overlay.active?
+        local_kegs_by_full_name = T.let({}, T::Hash[String, T::Array[Keg]])
+        formulae.each do |formula|
+          local_kegs = private_kegs(formula) - removed_kegs
+          local_kegs_by_full_name[formula.full_name] = local_kegs if local_kegs.any?
+        end
+        preferred_local_kegs = local_kegs_by_full_name.transform_values do |kegs|
+          kegs.max_by(&:scheme_and_version) ||
+            raise("overlay autoremove received an empty local keg set")
+        end
+        removable_formulae = Utils::Autoremove.removable_formulae(
+          formulae, casks, kegs_by_full_name: preferred_local_kegs,
+        )
+        removable_formulae.select! { |formula| local_kegs_by_full_name.key?(formula.full_name) }
+        candidate_kegs = removable_formulae.flat_map { |formula| local_kegs_by_full_name.fetch(formula.full_name) }
+      else
+        removable_formulae = Utils::Autoremove.removable_formulae(formulae, casks)
+        candidate_kegs = removable_formulae.filter_map(&:any_installed_keg)
+      end
+      if candidate_kegs.present? &&
          (required_kegs, = InstalledDependents.find_some_installed_dependents(candidate_kegs,
                                                                               casks:    removed_casks,
                                                                               formulae: installed_formulae))
-        removable_formulae.reject! { |formula| required_kegs.include?(formula.any_installed_keg) }
+        if Homebrew::Overlay.active?
+          required_names = required_kegs.map(&:name).to_set
+          removable_formulae.reject! { |formula| required_names.include?(formula.name) }
+        else
+          removable_formulae.reject! { |formula| required_kegs.include?(formula.any_installed_keg) }
+        end
       end
       # Uninstalling skips pinned formulae, so they stay and keep their dependencies.
       InstalledDependents.formulae_safe_to_remove(removable_formulae.reject(&:pinned?), installed_formulae)
@@ -1085,8 +1119,13 @@ module Homebrew
 
       require "uninstall"
 
-      kegs_by_rack = removable_formulae.filter_map(&:any_installed_keg).group_by(&:rack)
-      uninstalled_kegs = Uninstall.uninstall_kegs(kegs_by_rack)
+      candidate_kegs = if Homebrew::Overlay.active?
+        removable_formulae.flat_map { |formula| private_kegs(formula) }
+      else
+        removable_formulae.filter_map(&:any_installed_keg)
+      end
+      kegs_by_rack = candidate_kegs.group_by(&:rack)
+      uninstalled_kegs = Uninstall.uninstall_kegs(kegs_by_rack, force: Homebrew::Overlay.active?)
 
       # The installed formula cache will be invalid after uninstalling.
       Formula.clear_cache

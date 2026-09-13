@@ -1156,12 +1156,16 @@ class Formula # rubocop:disable Metrics/ClassLength
   # The parent of the prefix; the named directory in the Cellar containing all
   # installed versions of this software.
   sig { returns(Pathname) }
-  def rack = HOMEBREW_CELLAR/name
+  def rack = Homebrew::Overlay.install_rack(name) || HOMEBREW_CELLAR/name
 
   # All currently installed prefix directories for formula names.
   sig { params(formula_names: T::Array[String], from_tap: T::Boolean).returns(T::Array[Pathname]) }
   def installed_prefixes(formula_names = possible_names, from_tap: false)
     prefixes = Utils::Path.formula_installed_prefixes(formula_names)
+    # Include the staged keg for installer queries without publishing it.
+    if formula_names.include?(name) && (staging_rack = Homebrew::Overlay.install_rack(name))&.directory?
+      prefixes |= staging_rack.subdirs
+    end
     return prefixes unless from_tap
 
     prefixes.reject { |prefix| Tab.for_keg(prefix).other_tap_name(self, prefix.parent.basename.to_s) }
@@ -2863,7 +2867,8 @@ class Formula # rubocop:disable Metrics/ClassLength
   def self.racks
     Formula.cache[:racks] ||= if HOMEBREW_CELLAR.directory?
       HOMEBREW_CELLAR.subdirs.reject do |rack|
-        rack.symlink? || rack.basename.to_s.start_with?(".") || rack.subdirs.empty?
+        (rack.symlink? && !Homebrew::Overlay.inherited_rack?(rack)) ||
+          rack.basename.to_s.start_with?(".") || rack.subdirs.empty?
       end
     else
       []
@@ -3149,9 +3154,9 @@ class Formula # rubocop:disable Metrics/ClassLength
 
   # Returns the names of the runtime dependencies in the install receipt, which
   # avoids loading a {Formula} for each of them.
-  sig { returns(T::Array[String]) }
-  def installed_runtime_dependency_names
-    if (tab_deps = any_installed_keg&.tab&.runtime_dependencies)
+  sig { params(keg: T.nilable(Keg)).returns(T::Array[String]) }
+  def installed_runtime_dependency_names(keg = any_installed_keg)
+    if (tab_deps = keg&.tab&.runtime_dependencies)
       tab_deps.filter_map do |dep|
         full_name = dep["full_name"] if dep.is_a?(Hash)
         Utils.name_from_full_name(full_name) if full_name

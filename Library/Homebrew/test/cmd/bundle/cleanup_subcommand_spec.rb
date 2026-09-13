@@ -131,6 +131,19 @@ RSpec.describe Homebrew::Cmd::Bundle::CleanupSubcommand do
       end
     end
 
+    it "excludes administrator-only inherited formulae from cleanup" do
+      name = full_name = "base-only"
+      allow(Homebrew::Bundle::Brew).to receive(:formulae).and_return([{ name:, full_name: }])
+      f = formula(name) do
+        T.bind(self, T.class_of(Formula))
+        url "#{name}-1.0"
+      end
+      stub_formula_loader f, name
+      allow(Homebrew::Overlay).to receive(:inherited_only_formula?).with(f).and_return(true)
+
+      expect(described_class.formulae_to_uninstall).to be_empty
+    end
+
     it "computes which casks to uninstall" do
       allow(Homebrew::Bundle::Cask).to receive(:casks).and_return([Cask::Cask.new("123"), Cask::Cask.new("456")])
       expect(described_class.casks_to_uninstall).to eql(%w[456])

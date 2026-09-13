@@ -4,6 +4,7 @@
 require "abstract_subcommand"
 require "bundle/extensions/extension"
 require "cleanup"
+require "overlay"
 
 require "utils/formatter"
 require "utils"
@@ -293,6 +294,7 @@ module Homebrew
             end
             removable = installed.reject do |f|
               Homebrew::Bundle::Brew.formula_in_array?(f.full_name, kept_formulae) ||
+                Homebrew::Overlay.inherited_only_formula?(f) ||
                 f.installed_kegs.any? { |keg| keg.keepme_refs.present? }
             end
             kept_formulae +

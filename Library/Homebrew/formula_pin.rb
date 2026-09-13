@@ -2,6 +2,7 @@
 # frozen_string_literal: true
 
 require "keg"
+require "overlay"
 
 # Helper functions for pinning a formula.
 class FormulaPin
@@ -18,7 +19,11 @@ class FormulaPin
 
   sig { void }
   def pin
-    latest_keg = @formula.installed_kegs.max_by(&:scheme_and_version)
+    unpin if stale?
+    installed_kegs = @formula.installed_kegs.reject do |keg|
+      Homebrew::Overlay.inherited_keg?(keg.to_path)
+    end
+    latest_keg = installed_kegs.max_by(&:scheme_and_version)
     return if latest_keg.nil? || pinned?
 
     (HOMEBREW_PINNED_KEGS/latest_keg.name).make_relative_symlink(latest_keg.rack/latest_keg.version.to_s)
@@ -33,9 +38,22 @@ class FormulaPin
   sig { params(from_tap: T::Boolean).returns(T::Boolean) }
   def pinned?(from_tap: false)
     pin = path
-    return false unless pin.symlink?
+    return false unless pin.symlink? && pin.exist?
+    return false if Homebrew::Overlay.inherited_keg?(Utils::Path.resolved_path(pin))
 
     !from_tap || @formula.installed_prefixes(from_tap:).any? { |prefix| File.identical?(pin, prefix) }
+  end
+
+  # A dangling pin and a live pin into the administrator Cellar are both stale:
+  # neither can provide a durable user-owned version selection.
+  sig { returns(T::Boolean) }
+  def stale?
+    return false unless path.symlink?
+    return true unless path.exist?
+
+    Homebrew::Overlay.inherited_keg?(path.resolved_path)
+  rescue SystemCallError
+    true
   end
 
   sig { returns(T::Boolean) }

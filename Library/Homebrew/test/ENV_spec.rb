@@ -300,6 +300,25 @@ RSpec.describe "ENV" do
       expect([env.deps, env.keg_only_deps]).to all(eq([]))
     end
 
+    it "exposes inherited base roots to overlay builds" do
+      overlay_base = mktmpdir/"base"
+      %w[include lib lib/pkgconfig share/pkgconfig share/aclocal].each do |relative|
+        (overlay_base/relative).mkpath
+      end
+      allow(Homebrew::Overlay).to receive_messages(active?: true, base_prefix: overlay_base)
+
+      env.setup_build_environment
+      expect(env.fetch("CMAKE_PREFIX_PATH").split(File::PATH_SEPARATOR)).to include(overlay_base.to_s)
+      expect(env.fetch("PKG_CONFIG_PATH").split(File::PATH_SEPARATOR)).to include(
+        (overlay_base/"lib/pkgconfig").to_s,
+        (overlay_base/"share/pkgconfig").to_s,
+      )
+      expect(env.fetch("ACLOCAL_PATH").split(File::PATH_SEPARATOR)).to include((overlay_base/"share/aclocal").to_s)
+      expect(env.fetch("HOMEBREW_ISYSTEM_PATHS").split(File::PATH_SEPARATOR)).to include((overlay_base/"include").to_s)
+      expect(env.fetch("HOMEBREW_INCLUDE_PATHS").split(File::PATH_SEPARATOR)).to include((overlay_base/"include").to_s)
+      expect(env.fetch("HOMEBREW_LIBRARY_PATHS").split(File::PATH_SEPARATOR)).to include((overlay_base/"lib").to_s)
+    end
+
     describe "#cxx11" do
       it "supports gcc-11" do
         env["HOMEBREW_CC"] = "gcc-11"

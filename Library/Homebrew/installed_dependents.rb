@@ -2,6 +2,7 @@
 # frozen_string_literal: true
 
 require "cask_dependent"
+require "overlay"
 require "installed_dependents/build"
 require "installed_dependents/prune"
 
@@ -30,7 +31,12 @@ module InstalledDependents
     ).returns(T.nilable([T::Array[Keg], T::Array[String]]))
   }
   def find_some_installed_dependents(kegs, casks: [], formulae: Formula.installed)
-    keg_names = kegs.select(&:optlinked?).map(&:name)
+    # Removing a local overlay replacement immediately exposes the matching
+    # administrator rack. Do not pretend that dependency is absent when
+    # evaluating dependents; the fallback remains installed after removal.
+    keg_names = kegs.select(&:optlinked?).reject do |keg|
+      Homebrew::Overlay.base_formula_available?(keg.name)
+    end.map(&:name)
     keg_formulae = []
     kegs_by_source = kegs.group_by do |keg|
       # First, attempt to resolve the keg to a formula

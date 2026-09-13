@@ -1,6 +1,8 @@
 # typed: strict
 # frozen_string_literal: true
 
+require "overlay"
+
 module Homebrew
   module Install
     sig {
@@ -110,7 +112,17 @@ module Homebrew
     ensure
       # restore previous installation state if build failed
       begin
-        linked_kegs&.each(&:link) unless formula&.latest_version_installed?
+        unless formula&.latest_version_installed?
+          inherited_link = T.let(false, T::Boolean)
+          linked_kegs&.each do |keg|
+            if Homebrew::Overlay.inherited_keg?(keg.to_path)
+              inherited_link = true
+            else
+              keg.link unless keg.linked?
+            end
+          end
+          Homebrew::Overlay.sync! if inherited_link
+        end
       rescue
         nil
       end
