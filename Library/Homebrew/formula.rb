@@ -1156,7 +1156,7 @@ class Formula # rubocop:disable Metrics/ClassLength
   # The parent of the prefix; the named directory in the Cellar containing all
   # installed versions of this software.
   sig { returns(Pathname) }
-  def rack = Homebrew::Overlay.install_rack(name) || HOMEBREW_CELLAR/name
+  def rack = Homebrew::Overlay.install_rack(name) || (HOMEBREW_CELLAR/name)
 
   # All currently installed prefix directories for formula names.
   sig { params(formula_names: T::Array[String], from_tap: T::Boolean).returns(T::Array[Pathname]) }
