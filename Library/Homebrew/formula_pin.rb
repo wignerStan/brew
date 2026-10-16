@@ -3,6 +3,7 @@
 
 require "keg"
 require "overlay"
+require "utils/path"
 
 # Helper functions for pinning a formula.
 class FormulaPin
@@ -31,7 +32,7 @@ class FormulaPin
 
   sig { void }
   def unpin
-    path.unlink if pinned?
+    path.unlink if path.symlink?
     Utils::Path.rmdir_if_possible(HOMEBREW_PINNED_KEGS)
   end
 
@@ -42,6 +43,8 @@ class FormulaPin
     return false if Homebrew::Overlay.inherited_keg?(Utils::Path.resolved_path(pin))
 
     !from_tap || @formula.installed_prefixes(from_tap:).any? { |prefix| File.identical?(pin, prefix) }
+  rescue SystemCallError
+    false
   end
 
   # A dangling pin and a live pin into the administrator Cellar are both stale:
@@ -51,7 +54,7 @@ class FormulaPin
     return false unless path.symlink?
     return true unless path.exist?
 
-    Homebrew::Overlay.inherited_keg?(path.resolved_path)
+    Homebrew::Overlay.inherited_keg?(Utils::Path.resolved_path(path))
   rescue SystemCallError
     true
   end
