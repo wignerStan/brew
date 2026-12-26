@@ -65,10 +65,10 @@ case "${mode}" in
   --run)
     cd "${HOME}"
     if flock -n "${state}/cron-run.lock" env \
-       HOMEBREW_OVERLAY=1 \
-       HOMEBREW_OVERLAY_BASE_PREFIX="${base}" \
-       HOMEBREW_OVERLAY_USER_PREFIX="${prefix}" \
-       "${base}/bin/brew" overlay-sync --repair >"${state}/cron-last.log" 2>&1
+      HOMEBREW_OVERLAY=1 \
+      HOMEBREW_OVERLAY_BASE_PREFIX="${base}" \
+      HOMEBREW_OVERLAY_USER_PREFIX="${prefix}" \
+      "${base}/bin/brew" overlay-sync --repair >"${state}/cron-last.log" 2>&1
     then
       date -Is >"${state}/.cron-last-success"
     else

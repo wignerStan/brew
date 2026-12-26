@@ -12,7 +12,8 @@ prefix="${work}/prefix"
 mkdir -p -- "${prefix}"
 log="${work}/fsync.log"
 
-homebrew-overlay-fsync-directory() {
+homebrew-overlay-fsync-directory()
+{
   printf '%s\n' "$1" >>"${log}"
 }
 

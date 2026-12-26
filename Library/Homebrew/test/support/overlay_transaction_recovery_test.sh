@@ -9,7 +9,8 @@ source "${repo}/Library/Homebrew/utils/overlay.sh"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/homebrew-overlay-transaction.XXXXXX")"
 owner_pid=""
-cleanup() {
+cleanup()
+{
   if [[ -n "${owner_pid}" ]] && kill -0 "${owner_pid}" 2>/dev/null
   then
     kill "${owner_pid}" 2>/dev/null || true
@@ -18,7 +19,8 @@ cleanup() {
   rm -rf "${work}"
 }
 trap cleanup EXIT
-make_case() {
+make_case()
+{
   local root="$1"
   mkdir -p \
     "${root}/base/Cellar/foo/2.0/bin" \
@@ -35,7 +37,8 @@ make_case() {
   ln -s "${root}/base/Cellar/foo" "${root}/user/Cellar/foo"
 }
 
-write_journal() {
+write_journal()
+{
   local root="$1" id="$2" state="$3"
   local transaction="${root}/user/var/homebrew/overlay/transactions/${id}"
   local generation
@@ -48,7 +51,8 @@ write_journal() {
   printf '%s\n' "${state}" >"${transaction}/state"
 }
 
-activate() {
+activate()
+{
   local root="$1"
   export HOMEBREW_PREFIX="${root}/user"
   export HOMEBREW_OVERLAY_BASE_PREFIX="${root}/base"
@@ -188,7 +192,7 @@ test -d "${case0}/user/var/homebrew/overlay/transactions/txn-live"
 test -d "${case0}/user/Cellar/.homebrew-overlay-staging/txn-live"
 grep -q 'transaction is still active' "${case0}/stderr"
 if HOMEBREW_OVERLAY_OWNER_TRANSACTION_ID=txn-live \
-   homebrew-overlay-sync --force >"${case0}/id.out" 2>"${case0}/id.err"
+  homebrew-overlay-sync --force >"${case0}/id.out" 2>"${case0}/id.err"
 then
   echo "transaction identifier without inherited descriptors unexpectedly synchronized" >&2
   exit 1

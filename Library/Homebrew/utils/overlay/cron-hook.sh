@@ -3,7 +3,8 @@
 # This file uses only Bash and Zsh common syntax.
 homebrew_overlay_cron_hook_path="${BASH_SOURCE[0]:-$0}"
 
-homebrew_overlay_cron_check() {
+homebrew_overlay_cron_check()
+{
   local base="${HOMEBREW_OVERLAY_BASE_PREFIX:-/home/linuxbrew/.linuxbrew}"
   local prefix="${HOMEBREW_PREFIX:-${HOME}/.linuxbrew}"
   local hook_path="${homebrew_overlay_cron_hook_path}"

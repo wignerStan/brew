@@ -14,7 +14,8 @@ base="${work}/home/linuxbrew/.linuxbrew"
 home="${work}/home/developer"
 user_prefix="${home}/.linuxbrew"
 
-create_formula() {
+create_formula()
+{
   local prefix="$1"
   local name="$2"
   local version="$3"
@@ -218,7 +219,7 @@ homebrew-overlay-sync --force
 
 # Unsafe directory parents are hard failures and nothing is written through the
 # symlink. Restore the real directory and recover normally.
-rm -rf "${user_prefix}/opt"
+rm -rf "${user_prefix:?}/opt"
 mkdir "${work}/outside-opt"
 ln -s "${work}/outside-opt" "${user_prefix}/opt"
 if homebrew-overlay-sync --force >"${work}/unsafe.out" 2>"${work}/unsafe.err"

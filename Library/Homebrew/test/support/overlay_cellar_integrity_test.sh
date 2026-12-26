@@ -10,7 +10,8 @@ source "${repo}/Library/Homebrew/utils/overlay.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/homebrew-overlay-cellar-integrity.XXXXXX")"
 trap 'rm -rf -- "${work}"' EXIT
 
-make_case() {
+make_case()
+{
   local root="$1"
   mkdir -p \
     "${root}/base/Cellar/foo/1.0/bin" \
@@ -28,7 +29,8 @@ make_case() {
   homebrew-overlay-ensure-generation "${root}/user"
 }
 
-activate() {
+activate()
+{
   local root="$1"
   export HOMEBREW_PREFIX="${root}/user"
   export HOMEBREW_OVERLAY_BASE_PREFIX="${root}/base"
@@ -39,13 +41,15 @@ activate() {
   unset HOMEBREW_OVERLAY_OWNER_TRANSACTION_ID HOMEBREW_OVERLAY_MUTATION_OWNER
 }
 
-mark_local_keg() {
+mark_local_keg()
+{
   local root="$1" keg="$2"
   printf '%s\n' "$(homebrew-overlay-view-key "${root}/base")" > \
     "${keg}/.brew-overlay-base-generation"
 }
 
-state_has_relative() {
+state_has_relative()
+{
   local state="$1" expected="$2"
   python3 - "${state}" "${expected}" <<'PY_STATE'
 import pathlib

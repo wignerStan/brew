@@ -10,7 +10,8 @@ source "${repo}/Library/Homebrew/utils/overlay.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/homebrew-overlay-sync-integrity.XXXXXX")"
 trap 'rm -rf -- "${work}"' EXIT
 
-make_case() {
+make_case()
+{
   local root="$1"
   mkdir -p \
     "${root}/base/Cellar/foo/1.0" \
@@ -25,7 +26,8 @@ make_case() {
   homebrew-overlay-ensure-generation "${root}/user"
 }
 
-activate() {
+activate()
+{
   local root="$1"
   export HOMEBREW_PREFIX="${root}/user"
   export HOMEBREW_OVERLAY_BASE_PREFIX="${root}/base"
@@ -36,7 +38,8 @@ activate() {
   unset HOMEBREW_OVERLAY_MUTATION_OWNER HOMEBREW_OVERLAY_FINALIZE_MUTATION
 }
 
-assert_stamp_matches_state() {
+assert_stamp_matches_state()
+{
   local root="$1"
   local stamp="${root}/user/var/homebrew/overlay/view.stamp"
   local state="${root}/user/var/homebrew/overlay/view.state"
@@ -182,12 +185,13 @@ chmod 0600 "${snapshot_replacement}"
 state_links_definition="$(declare -f homebrew-overlay-state-links-match)"
 eval "$(printf '%s\n' "${state_links_definition}" |
   sed '1s/homebrew-overlay-state-links-match/homebrew-overlay-original-state-links-match/')"
-homebrew-overlay-state-links-match() {
+homebrew-overlay-state-links-match()
+{
   mv -fT -- "${snapshot_replacement}" "$3"
   homebrew-overlay-original-state-links-match "$@"
 }
 if homebrew-overlay-fast-view-current \
-   "${case_snapshot}/user" "${case_snapshot}/base" "${snapshot_state}" "${snapshot_digest}"
+  "${case_snapshot}/user" "${case_snapshot}/base" "${snapshot_state}" "${snapshot_digest}"
 then
   echo 'replacement between state digest and parsing unexpectedly passed the fast path' >&2
   exit 1

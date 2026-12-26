@@ -30,7 +30,8 @@ export HOMEBREW_OVERLAY_BASE_PREFIX="${base}"
 export HOMEBREW_OVERLAY=1
 export HOMEBREW_OVERLAY_ACTIVE=1
 
-make_control() {
+make_control()
+{
   local id="$1"
   local state="$2"
   local root="${prefix}/Cellar/.homebrew-overlay-failed/${id}"

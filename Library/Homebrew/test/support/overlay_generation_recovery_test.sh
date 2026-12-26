@@ -9,7 +9,8 @@ source "${repo}/Library/Homebrew/utils/overlay.sh"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/homebrew-overlay-generation.XXXXXX")"
 owner_pid=""
-cleanup() {
+cleanup()
+{
   if [[ -n "${owner_pid}" ]] && kill -0 "${owner_pid}" 2>/dev/null
   then
     kill "${owner_pid}" 2>/dev/null || true
@@ -19,7 +20,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-wait_for_lock_release() {
+wait_for_lock_release()
+{
   local lock_file="$1"
   for _ in {1..200}
   do
@@ -32,7 +34,8 @@ wait_for_lock_release() {
   return 1
 }
 
-make_case() {
+make_case()
+{
   local root="$1"
   mkdir -p \
     "${root}/base/Cellar/foo/1.0/bin" \
@@ -51,7 +54,8 @@ make_case() {
   homebrew-overlay-ensure-generation "${root}/user"
 }
 
-activate() {
+activate()
+{
   local root="$1"
   export HOMEBREW_PREFIX="${root}/user"
   export HOMEBREW_OVERLAY_BASE_PREFIX="${root}/base"

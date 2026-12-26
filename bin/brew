@@ -174,7 +174,8 @@ export_homebrew_env_file()
 
 # Load only overlay settings. A dedicated user overlay.env is deliberately
 # data, not shell code, and must be a private regular file owned by this user.
-export_homebrew_overlay_env_file() {
+export_homebrew_overlay_env_file()
+{
   local env_file line mode
   local line_number=0
   local strict="${2:-0}"
@@ -289,7 +290,7 @@ unset OVERLAY_ENV_ASSIGNMENT OVERLAY_INLINE_ENV
 # The base owner stays on the base; other users get their own native prefix.
 # An explicit HOMEBREW_OVERLAY=0 disables automatic selection.
 if [[ -z "${HOMEBREW_OVERLAY+x}" && "${HOMEBREW_PREFIX}" == "/home/linuxbrew/.linuxbrew" &&
-      "${EUID}" -ne 0 ]]
+  "${EUID}" -ne 0 ]]
 then
   HOMEBREW_OVERLAY=1
 fi

@@ -10,7 +10,8 @@ source "${repo}/Library/Homebrew/utils/overlay.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/homebrew-overlay-lock-ownership.XXXXXX")"
 trap 'exec 20>&- 21>&- 22>&- 23>&- 2>/dev/null || true; rm -rf -- "${work}"' EXIT
 
-make_case() {
+make_case()
+{
   local root="$1"
   mkdir -p \
     "${root}/base/Cellar/foo/1.0/bin" \
@@ -28,7 +29,8 @@ make_case() {
   homebrew-overlay-ensure-generation "${root}/user"
 }
 
-activate() {
+activate()
+{
   local root="$1"
   export HOMEBREW_PREFIX="${root}/user"
   export HOMEBREW_OVERLAY_BASE_PREFIX="${root}/base"
@@ -39,7 +41,8 @@ activate() {
     HOMEBREW_OVERLAY_OWNER_TRANSACTION_LOCK_FD
 }
 
-write_journal() {
+write_journal()
+{
   local root="$1" id="$2"
   local transaction="${root}/user/var/homebrew/overlay/transactions/${id}"
   mkdir -p "${transaction}" \
@@ -63,7 +66,7 @@ exec 20<>"${mutation_lock}"
 flock -x 20
 printf 'replayable-owner-token-0001\n' >"${mutation_lock}"
 if HOMEBREW_OVERLAY_MUTATION_OWNER='replayable-owner-token-0001' \
-   homebrew-overlay-sync --force >"${case_root}/token.out" 2>"${case_root}/token.err"
+  homebrew-overlay-sync --force >"${case_root}/token.out" 2>"${case_root}/token.err"
 then
   echo 'replayed mutation-owner token unexpectedly synchronized' >&2
   exit 1
@@ -74,7 +77,7 @@ grep -q 'another Homebrew package mutation is still active' "${case_root}/token.
 # not authorize nested synchronization.
 exec 21<>"${mutation_lock}"
 if HOMEBREW_OVERLAY_MUTATION_LOCK_FD=21 \
-   homebrew-overlay-sync --force >"${case_root}/reopen.out" 2>"${case_root}/reopen.err"
+  homebrew-overlay-sync --force >"${case_root}/reopen.out" 2>"${case_root}/reopen.err"
 then
   echo 'reopened mutation descriptor unexpectedly synchronized' >&2
   exit 1
@@ -98,8 +101,8 @@ flock -x 22
 # A transaction identifier is not authorization without both live inherited
 # descriptors.
 if HOMEBREW_OVERLAY_MUTATION_LOCK_FD=20 \
-   HOMEBREW_OVERLAY_OWNER_TRANSACTION_ID="${txn}" \
-   homebrew-overlay-sync --force >"${case_root}/id-only.out" 2>"${case_root}/id-only.err"
+  HOMEBREW_OVERLAY_OWNER_TRANSACTION_ID="${txn}" \
+  homebrew-overlay-sync --force >"${case_root}/id-only.out" 2>"${case_root}/id-only.err"
 then
   echo 'transaction identifier without owner descriptor unexpectedly synchronized' >&2
   exit 1
@@ -108,9 +111,9 @@ grep -q 'incomplete inherited overlay transaction ownership' "${case_root}/id-on
 
 exec 23<>"${owner_lock}"
 if HOMEBREW_OVERLAY_MUTATION_LOCK_FD=20 \
-   HOMEBREW_OVERLAY_OWNER_TRANSACTION_ID="${txn}" \
-   HOMEBREW_OVERLAY_OWNER_TRANSACTION_LOCK_FD=23 \
-   homebrew-overlay-sync --force >"${case_root}/txn-reopen.out" 2>"${case_root}/txn-reopen.err"
+  HOMEBREW_OVERLAY_OWNER_TRANSACTION_ID="${txn}" \
+  HOMEBREW_OVERLAY_OWNER_TRANSACTION_LOCK_FD=23 \
+  homebrew-overlay-sync --force >"${case_root}/txn-reopen.out" 2>"${case_root}/txn-reopen.err"
 then
   echo 'reopened transaction descriptor unexpectedly synchronized' >&2
   exit 1

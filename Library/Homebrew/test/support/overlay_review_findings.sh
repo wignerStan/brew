@@ -12,12 +12,14 @@ trap 'rm -rf "${work}"' EXIT
 passed=0
 expected=7
 
-record_pass() {
+record_pass()
+{
   printf 'PASS: %s\n' "$1"
   passed=$((passed + 1))
 }
 
-make_base_formula() {
+make_base_formula()
+{
   local base="$1"
   local name="$2"
   local version="$3"
@@ -34,7 +36,8 @@ make_base_formula() {
   ln -s "../../../Cellar/${name}/${version}" "${base}/var/homebrew/linked/${name}"
 }
 
-make_user_roots() {
+make_user_roots()
+{
   local user="$1"
   mkdir -p \
     "${user}/Cellar" "${user}/bin" "${user}/etc/homebrew" \

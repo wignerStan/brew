@@ -10,7 +10,8 @@ source "${repo}/Library/Homebrew/utils/overlay.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/homebrew-overlay-view.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT
 
-make_prefixes() {
+make_prefixes()
+{
   local root="$1"
   mkdir -p \
     "${root}/base/Cellar/foo/1.0/bin" \
@@ -35,7 +36,8 @@ make_prefixes() {
   homebrew-overlay-ensure-generation "${root}/user"
 }
 
-activate() {
+activate()
+{
   local root="$1"
   export HOMEBREW_PREFIX="${root}/user"
   export HOMEBREW_OVERLAY_BASE_PREFIX="${root}/base"
@@ -46,7 +48,8 @@ activate() {
   unset HOMEBREW_OVERLAY_OWNER_TRANSACTION_ID
 }
 
-state_has_relative() {
+state_has_relative()
+{
   local state="$1"
   local expected="$2"
   python3 - "${state}" "${expected}" <<'PY'

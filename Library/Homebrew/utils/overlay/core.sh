@@ -9,14 +9,16 @@
 # This file is sourced by bin/brew, which deliberately uses `set -u` without
 # `set -e`. Every function must therefore propagate errors explicitly.
 
-homebrew-overlay-truthy() {
+homebrew-overlay-truthy()
+{
   case "${1:-}" in
     1 | true | TRUE | yes | YES | on | ON) return 0 ;;
     *) return 1 ;;
   esac
 }
 
-homebrew-overlay-expand-home() {
+homebrew-overlay-expand-home()
+{
   # Match a literal tilde; expansion happens only in the emitted path.
   # shellcheck disable=SC2088
   case "$1" in
@@ -26,7 +28,8 @@ homebrew-overlay-expand-home() {
   esac
 }
 
-homebrew-overlay-normalize-absolute() {
+homebrew-overlay-normalize-absolute()
+{
   local path="$1"
   [[ "${path}" == /* ]] || return 1
   [[ "${path}" != *$'\n'* && "${path}" != *$'\r'* ]] || return 1
@@ -44,14 +47,16 @@ homebrew-overlay-normalize-absolute() {
   esac
 }
 
-homebrew-overlay-path-under() {
+homebrew-overlay-path-under()
+{
   local path root
   path="$(homebrew-overlay-normalize-absolute "$1")" || return 1
   root="$(homebrew-overlay-normalize-absolute "$2")" || return 1
   [[ "${path}" == "${root}" || "${path}" == "${root}/"* ]]
 }
 
-homebrew-overlay-valid-relative-path() {
+homebrew-overlay-valid-relative-path()
+{
   local relative="$1"
   local component
   local -a components=()
@@ -65,30 +70,36 @@ homebrew-overlay-valid-relative-path() {
   done
 }
 
-homebrew-overlay-formula-name-valid() {
+homebrew-overlay-formula-name-valid()
+{
   [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9@+._-]*$ ]]
 }
 
-homebrew-overlay-base-generation-valid() {
+homebrew-overlay-base-generation-valid()
+{
   [[ "$1" =~ ^[0-9a-f]{64}$ ]]
 }
 
-homebrew-overlay-generation-file() {
+homebrew-overlay-generation-file()
+{
   local prefix="$1"
   printf '%s\n' "${prefix}/var/homebrew/overlay-generation"
 }
 
-homebrew-overlay-generation-dirty-file() {
+homebrew-overlay-generation-dirty-file()
+{
   local prefix="$1"
   printf '%s\n' "${prefix}/var/homebrew/overlay-generation.dirty"
 }
 
-homebrew-overlay-mutation-lock-file() {
+homebrew-overlay-mutation-lock-file()
+{
   local prefix="$1"
   printf '%s\n' "${prefix}/var/homebrew/locks/overlay-mutation.lock"
 }
 
-homebrew-overlay-lock-path-valid() {
+homebrew-overlay-lock-path-valid()
+{
   local lock_file="$1"
   local expected_owner="$2"
   local owner links mode
@@ -101,7 +112,8 @@ homebrew-overlay-lock-path-valid() {
   (((16#${mode} & 0170000) == 0100000 && (16#${mode} & 0022) == 0))
 }
 
-homebrew-overlay-lock-fd-valid() {
+homebrew-overlay-lock-fd-valid()
+{
   local lock_fd="$1"
   local lock_file="$2"
   local expected_owner="$3"
@@ -125,11 +137,13 @@ homebrew-overlay-lock-fd-valid() {
   (((16#${path_mode} & 0170000) == 0100000 && (16#${path_mode} & 0022) == 0))
 }
 
-homebrew-overlay-lock-fd-number-valid() {
+homebrew-overlay-lock-fd-number-valid()
+{
   [[ "$1" =~ ^[0-9]+$ ]] && (($1 >= 10 && $1 <= 1023))
 }
 
-homebrew-overlay-inherited-lock-fd-valid() {
+homebrew-overlay-inherited-lock-fd-valid()
+{
   local lock_fd="$1"
   local lock_file="$2"
   local expected_owner="$3"
@@ -148,7 +162,8 @@ homebrew-overlay-inherited-lock-fd-valid() {
   homebrew-overlay-lock-fd-valid "${lock_fd}" "${lock_file}" "${expected_owner}" || return 1
 }
 
-homebrew-overlay-prepare-mutation-lock() {
+homebrew-overlay-prepare-mutation-lock()
+{
   local prefix="$1"
   local lock_file owner
 
@@ -172,7 +187,8 @@ homebrew-overlay-prepare-mutation-lock() {
   printf '%s\n' "${lock_file}"
 }
 
-homebrew-overlay-prepare-sync-lock() {
+homebrew-overlay-prepare-sync-lock()
+{
   local prefix="$1"
   local lock_file owner
 
@@ -196,7 +212,8 @@ homebrew-overlay-prepare-sync-lock() {
   printf '%s\n' "${lock_file}"
 }
 
-homebrew-overlay-existing-base-mutation-lock() {
+homebrew-overlay-existing-base-mutation-lock()
+{
   local base_prefix="$1"
   local lock_file base_owner
 
@@ -205,7 +222,7 @@ homebrew-overlay-existing-base-mutation-lock() {
   base_owner="$(stat -Lc '%u' -- "${base_prefix}")" || return 1
   lock_file="$(homebrew-overlay-mutation-lock-file "${base_prefix}")" || return 1
   if [[ ! -e "${lock_file}" && ! -L "${lock_file}" &&
-     -O "${base_prefix}" && -w "${base_prefix}" ]]
+    -O "${base_prefix}" && -w "${base_prefix}" ]]
   then
     # Same-owner development and test prefixes can provision their own lock.
     # A separately owned administrator prefix still requires its owner to run
@@ -220,7 +237,8 @@ homebrew-overlay-existing-base-mutation-lock() {
   printf '%s\n' "${lock_file}"
 }
 
-homebrew-overlay-mutation-active() {
+homebrew-overlay-mutation-active()
+{
   local prefix="$1"
   local lock_file lock_fd owner
 
@@ -243,7 +261,8 @@ homebrew-overlay-mutation-active() {
   return 0
 }
 
-homebrew-overlay-read-line() {
+homebrew-overlay-read-line()
+{
   local file="$1"
   local expected_owner="$2"
   local max_bytes="${3:-4096}"
@@ -302,7 +321,8 @@ homebrew-overlay-read-line() {
   printf '%s\n' "${value}"
 }
 
-homebrew-overlay-read-lines() {
+homebrew-overlay-read-lines()
+{
   local file="$1"
   local expected_owner="$2"
   local max_bytes="$3"
@@ -358,7 +378,8 @@ homebrew-overlay-read-lines() {
   exec {file_fd}>&-
 }
 
-homebrew-overlay-read-digest() {
+homebrew-overlay-read-digest()
+{
   local file="$1"
   local expected_owner="$2"
   local file_fd digest initial_metadata final_metadata
@@ -397,7 +418,8 @@ homebrew-overlay-read-digest() {
   printf '%s\n' "${digest}"
 }
 
-homebrew-overlay-read-generation-dirty() {
+homebrew-overlay-read-generation-dirty()
+{
   local prefix="$1"
   local dirty_file generation owner
 
@@ -412,7 +434,8 @@ homebrew-overlay-read-generation-dirty() {
   printf '%s\n' "${generation}"
 }
 
-homebrew-overlay-read-generation() {
+homebrew-overlay-read-generation()
+{
   local prefix="$1"
   local generation_file generation owner
 
@@ -423,22 +446,26 @@ homebrew-overlay-read-generation() {
   printf '%s\n' "${generation}"
 }
 
-homebrew-overlay-prefix-owned-and-writable() {
+homebrew-overlay-prefix-owned-and-writable()
+{
   local prefix="$1"
   [[ -d "${prefix}" && ! -L "${prefix}" && -O "${prefix}" && -w "${prefix}" ]]
 }
 
-homebrew-overlay-prefix-writable() {
+homebrew-overlay-prefix-writable()
+{
   local prefix="$1"
   [[ -d "${prefix}" && ! -L "${prefix}" && -w "${prefix}" ]] || return 1
   [[ ! -e "${prefix}/Cellar" || (-d "${prefix}/Cellar" && ! -L "${prefix}/Cellar" && -w "${prefix}/Cellar") ]]
 }
 
-homebrew-overlay-default-user-prefix() {
+homebrew-overlay-default-user-prefix()
+{
   homebrew-overlay-expand-home "${HOMEBREW_OVERLAY_USER_PREFIX:-${HOME}/.linuxbrew}"
 }
 
-homebrew-overlay-safe-mkdir() {
+homebrew-overlay-safe-mkdir()
+{
   local prefix directory relative component current parent
   local -a components=()
 
@@ -471,7 +498,8 @@ homebrew-overlay-safe-mkdir() {
   done
 }
 
-homebrew-overlay-private-temporary() {
+homebrew-overlay-private-temporary()
+{
   local destination="$1"
   local parent="${destination%/*}"
   local name="${destination##*/}"
@@ -480,7 +508,8 @@ homebrew-overlay-private-temporary() {
   mktemp --tmpdir="${parent}" ".${name}.tmp.XXXXXX"
 }
 
-homebrew-overlay-publish-temporary() {
+homebrew-overlay-publish-temporary()
+{
   local temporary="$1"
   local destination="$2"
   local mode="$3"
@@ -500,7 +529,8 @@ homebrew-overlay-publish-temporary() {
   sync -d -- "${parent}" || return 1
 }
 
-homebrew-overlay-atomic-write() {
+homebrew-overlay-atomic-write()
+{
   local destination="$1"
   local mode="$2"
   local temporary
@@ -516,7 +546,8 @@ homebrew-overlay-atomic-write() {
   }
 }
 
-homebrew-overlay-remove-durable() {
+homebrew-overlay-remove-durable()
+{
   local path="$1"
   local parent="${path%/*}"
 
@@ -525,14 +556,16 @@ homebrew-overlay-remove-durable() {
   sync -d -- "${parent}" || return 1
 }
 
-homebrew-overlay-fsync-directory() {
+homebrew-overlay-fsync-directory()
+{
   local directory="$1"
 
   [[ -d "${directory}" && ! -L "${directory}" && -O "${directory}" && -w "${directory}" ]] || return 1
   sync -d -- "${directory}"
 }
 
-homebrew-overlay-move-durable() {
+homebrew-overlay-move-durable()
+{
   local source="$1"
   local destination="$2"
   local source_parent="${source%/*}"
@@ -549,7 +582,8 @@ homebrew-overlay-move-durable() {
   fi
 }
 
-homebrew-overlay-delete-detached-tree-durable() {
+homebrew-overlay-delete-detached-tree-durable()
+{
   local path="$1"
   local parent="${path%/*}"
 
@@ -561,7 +595,8 @@ homebrew-overlay-delete-detached-tree-durable() {
   homebrew-overlay-fsync-directory "${parent}"
 }
 
-homebrew-overlay-cleanup-tombstones() {
+homebrew-overlay-cleanup-tombstones()
+{
   local parent="$1"
   local tombstone name
 
@@ -582,7 +617,8 @@ homebrew-overlay-cleanup-tombstones() {
   done
 }
 
-homebrew-overlay-remove-tree-durable() {
+homebrew-overlay-remove-tree-durable()
+{
   local path="$1"
   local parent="${path%/*}"
   local name="${path##*/}"
@@ -613,7 +649,8 @@ homebrew-overlay-remove-tree-durable() {
   homebrew-overlay-delete-detached-tree-durable "${tombstone}"
 }
 
-homebrew-overlay-ensure-generation() {
+homebrew-overlay-ensure-generation()
+{
   local prefix="$1"
   local generation_file generation
 
@@ -638,7 +675,8 @@ homebrew-overlay-ensure-generation() {
   homebrew-overlay-atomic-write "${generation_file}" 0640 <<<"${generation}" || return 1
 }
 
-homebrew-overlay-mark-generation-dirty() {
+homebrew-overlay-mark-generation-dirty()
+{
   local prefix="$1"
   local dirty_file generation
 
@@ -657,7 +695,8 @@ homebrew-overlay-mark-generation-dirty() {
   homebrew-overlay-atomic-write "${dirty_file}" 0640 <<<"${generation}" || return 1
 }
 
-homebrew-overlay-clear-generation-dirty() {
+homebrew-overlay-clear-generation-dirty()
+{
   local prefix="$1"
   local dirty_file
 
@@ -669,7 +708,8 @@ homebrew-overlay-clear-generation-dirty() {
   rm -f -- "${dirty_file}" || return 1
 }
 
-homebrew-overlay-bump-generation() {
+homebrew-overlay-bump-generation()
+{
   local prefix="$1"
   local generation_file previous generation
 
@@ -687,7 +727,8 @@ homebrew-overlay-bump-generation() {
   printf '%s\n' "${generation}"
 }
 
-homebrew-overlay-recover-generation() {
+homebrew-overlay-recover-generation()
+{
   local prefix="$1"
   local dirty_file generation_file generation
 
@@ -709,14 +750,16 @@ homebrew-overlay-recover-generation() {
   printf '%s\n' "${generation}"
 }
 
-homebrew-overlay-ensure-and-read-generation() {
+homebrew-overlay-ensure-and-read-generation()
+{
   local prefix="$1"
 
   homebrew-overlay-ensure-generation "${prefix}" || return 1
   homebrew-overlay-read-generation "${prefix}"
 }
 
-homebrew-overlay-run-generation-command() {
+homebrew-overlay-run-generation-command()
+{
   local command="$1"
   local prefix="$2"
   local mutation_lock inherited_fd
@@ -733,15 +776,15 @@ homebrew-overlay-run-generation-command() {
   then
     homebrew-overlay-inherited-lock-fd-valid \
       "${inherited_fd}" "${mutation_lock}" "${EUID}" 640 || {
-      echo "Error: unsafe inherited Homebrew overlay mutation lock descriptor" >&2
-      return 1
-    }
+        echo "Error: unsafe inherited Homebrew overlay mutation lock descriptor" >&2
+        return 1
+      }
     "${command}" "${prefix}" || return 1
     homebrew-overlay-inherited-lock-fd-valid \
       "${inherited_fd}" "${mutation_lock}" "${EUID}" 640 || {
-      echo "Error: inherited Homebrew overlay mutation lock changed during generation update" >&2
-      return 1
-    }
+        echo "Error: inherited Homebrew overlay mutation lock changed during generation update" >&2
+        return 1
+      }
     return 0
   fi
 
@@ -762,7 +805,8 @@ homebrew-overlay-run-generation-command() {
   ) 8<>"${mutation_lock}"
 }
 
-homebrew-overlay-write-prefix-config() {
+homebrew-overlay-write-prefix-config()
+{
   local prefix="$1"
   local base_prefix="$2"
   local environment_file="${prefix}/etc/homebrew/overlay.env"
@@ -784,7 +828,8 @@ HOMEBREW_NO_AUTO_UPDATE=1
 EOF_ENV
 }
 
-homebrew-overlay-initialize-prefix() {
+homebrew-overlay-initialize-prefix()
+{
   local base_prefix repository prefix brew_link brew_target marker existing_base=""
   local directory
   local -a overlay_directories=(
@@ -831,8 +876,8 @@ homebrew-overlay-initialize-prefix() {
   }
 
   if [[ "${prefix}" == "${base_prefix}" ]] ||
-     homebrew-overlay-path-under "${prefix}" "${base_prefix}" ||
-     homebrew-overlay-path-under "${base_prefix}" "${prefix}"
+    homebrew-overlay-path-under "${prefix}" "${base_prefix}" ||
+    homebrew-overlay-path-under "${base_prefix}" "${prefix}"
   then
     echo "Error: user and administrator prefixes must be disjoint: ${prefix}, ${base_prefix}" >&2
     return 1
@@ -903,11 +948,13 @@ homebrew-overlay-initialize-prefix() {
   printf '%s\n' "${prefix}"
 }
 
-homebrew-overlay-state-file() {
+homebrew-overlay-state-file()
+{
   printf '%s\n' "${HOMEBREW_PREFIX:?HOMEBREW_PREFIX is required}/var/homebrew/overlay/view.state"
 }
 
-homebrew-overlay-record-pair() {
+homebrew-overlay-record-pair()
+{
   local file="$1"
   local relative="$2"
   local target="$3"
@@ -916,7 +963,8 @@ homebrew-overlay-record-pair() {
   printf '%s\0%s\0' "${relative}" "${target}" >>"${file}"
 }
 
-homebrew-overlay-view-pair-valid() {
+homebrew-overlay-view-pair-valid()
+{
   local base_prefix="$1"
   local relative="$2"
   local target="$3"
@@ -959,7 +1007,8 @@ homebrew-overlay-view-pair-valid() {
   esac
 }
 
-homebrew-overlay-desired-target-valid() {
+homebrew-overlay-desired-target-valid()
+{
   local base_prefix="$1"
   local relative="$2"
   local target="$3"
@@ -988,7 +1037,8 @@ homebrew-overlay-desired-target-valid() {
   esac
 }
 
-homebrew-overlay-load-state() {
+homebrew-overlay-load-state()
+{
   local file="$1"
   local array_name="$2"
   local base_prefix="$3"
@@ -1104,7 +1154,8 @@ homebrew-overlay-load-state() {
   exec {file_fd}>&-
 }
 
-homebrew-overlay-state-links-match() {
+homebrew-overlay-state-links-match()
+{
   local prefix="$1"
   local base_prefix="$2"
   local state_file="$3"
@@ -1128,13 +1179,15 @@ homebrew-overlay-state-links-match() {
     <(printf '%s\0' "${targets[@]}")
 }
 
-homebrew-overlay-state-digest() {
+homebrew-overlay-state-digest()
+{
   local state_file="$1"
 
   homebrew-overlay-read-digest "${state_file}" "${EUID}" || return 2
 }
 
-homebrew-overlay-fast-view-current() {
+homebrew-overlay-fast-view-current()
+{
   local prefix="$1"
   local base_prefix="$2"
   local state_file="$3"
@@ -1155,13 +1208,15 @@ homebrew-overlay-fast-view-current() {
   return "${status}"
 }
 
-homebrew-overlay-link-matches() {
+homebrew-overlay-link-matches()
+{
   local path="$1"
   local target="$2"
   [[ -L "${path}" && "$(readlink "${path}")" == "${target}" ]]
 }
 
-homebrew-overlay-rack-has-local-version() {
+homebrew-overlay-rack-has-local-version()
+{
   local rack="$1"
   local version
   [[ -d "${rack}" && ! -L "${rack}" ]] || return 1
@@ -1173,7 +1228,8 @@ homebrew-overlay-rack-has-local-version() {
   return 1
 }
 
-homebrew-overlay-user-cellar-alias-valid() {
+homebrew-overlay-user-cellar-alias-valid()
+{
   local alias_path="$1"
   local user_cellar="$2"
   local resolved name
@@ -1190,7 +1246,8 @@ homebrew-overlay-user-cellar-alias-valid() {
 # tree. This makes reconciliation converge even when the state file was lost:
 # exact lower-prefix links can be adopted or removed, while every other object
 # in a real rack must be a native local keg directory.
-homebrew-overlay-discover-managed-view() {
+homebrew-overlay-discover-managed-view()
+{
   local prefix="$1"
   local base_prefix="$2"
   local array_name="$3"
@@ -1363,7 +1420,8 @@ homebrew-overlay-discover-managed-view() {
   done
 }
 
-homebrew-overlay-build-view() {
+homebrew-overlay-build-view()
+{
   local prefix="$1"
   local base_prefix="$2"
   local output_file="$3"
@@ -1455,7 +1513,7 @@ homebrew-overlay-build-view() {
       homebrew-overlay-valid-relative-path "${name}" || continue
       user_entry="${prefix}/${namespace}/${name}"
       if [[ ! -e "${user_entry}" && ! -L "${user_entry}" ]] ||
-         homebrew-overlay-link-matches "${user_entry}" "${base_entry}"
+        homebrew-overlay-link-matches "${user_entry}" "${base_entry}"
       then
         homebrew-overlay-record-pair \
           "${output_file}" "${namespace}/${name}" "${base_entry}" || return 1
@@ -1464,7 +1522,8 @@ homebrew-overlay-build-view() {
   done
 }
 
-homebrew-overlay-ensure-parent() {
+homebrew-overlay-ensure-parent()
+{
   local prefix="$1"
   local relative="$2"
   local parent_relative="${relative%/*}"
@@ -1482,7 +1541,8 @@ homebrew-overlay-ensure-parent() {
   homebrew-overlay-safe-mkdir "${prefix}" "${parent}"
 }
 
-homebrew-overlay-apply-view() {
+homebrew-overlay-apply-view()
+{
   local prefix="$1"
   local base_prefix="$2"
   local desired_file="$3"
@@ -1591,9 +1651,9 @@ homebrew-overlay-apply-view() {
   do
     homebrew-overlay-record-pair \
       "${temporary_state}" "${relative}" "${desired_view[${relative}]}" || {
-      rm -f -- "${temporary_state}"
-      return 1
-    }
+        rm -f -- "${temporary_state}"
+        return 1
+      }
   done
   homebrew-overlay-publish-temporary "${temporary_state}" "${state_file}" 0600 || {
     rm -f -- "${temporary_state}"
@@ -1601,7 +1661,8 @@ homebrew-overlay-apply-view() {
   }
 }
 
-homebrew-overlay-structural-view-key() {
+homebrew-overlay-structural-view-key()
+{
   local prefix="$1"
   local cellar="${prefix}/Cellar"
   local opt="${prefix}/opt"
@@ -1635,7 +1696,8 @@ homebrew-overlay-structural-view-key() {
   rm -f -- "${listing}"
 }
 
-homebrew-overlay-view-key() {
+homebrew-overlay-view-key()
+{
   local prefix="$1"
   local generation_file dirty_file
 
@@ -1662,7 +1724,8 @@ homebrew-overlay-view-key() {
   fi
 }
 
-homebrew-overlay-base-generation() {
+homebrew-overlay-base-generation()
+{
   local configured_base base_prefix base_lock base_owner
 
   configured_base="${HOMEBREW_OVERLAY_BASE_PREFIX:-}"
@@ -1687,7 +1750,8 @@ homebrew-overlay-base-generation() {
   ) 7<"${base_lock}"
 }
 
-homebrew-overlay-update-base-drift() {
+homebrew-overlay-update-base-drift()
+{
   local prefix="$1"
   local base_key="$2"
   local state_dir="${prefix}/var/homebrew/overlay"
@@ -1773,11 +1837,13 @@ homebrew-overlay-update-base-drift() {
   fi
 }
 
-homebrew-overlay-sync-transaction-dir() {
+homebrew-overlay-sync-transaction-dir()
+{
   printf '%s\n' "${HOMEBREW_PREFIX}/var/homebrew/overlay/sync"
 }
 
-homebrew-overlay-recover-sync() {
+homebrew-overlay-recover-sync()
+{
   local prefix="$1"
   local base_prefix="$2"
   local transaction_dir state desired state_file state_value
@@ -1808,16 +1874,17 @@ homebrew-overlay-recover-sync() {
   }
   [[ -f "${desired}" && ! -L "${desired}" && -O "${desired}" &&
     "$(stat -Lc '%h' -- "${desired}")" == 1 ]] || {
-    echo "Error: unsafe overlay synchronization transaction payload: ${desired}" >&2
-    return 1
-  }
+      echo "Error: unsafe overlay synchronization transaction payload: ${desired}" >&2
+      return 1
+    }
   homebrew-overlay-apply-view "${prefix}" "${base_prefix}" "${desired}" "${state_file}" || return 1
   ((state_present == 0)) || homebrew-overlay-remove-durable "${state}" || return 1
   homebrew-overlay-remove-durable "${desired}" || return 1
   HOMEBREW_OVERLAY_SYNC_RECOVERED=1
 }
 
-homebrew-overlay-remove-version-links() {
+homebrew-overlay-remove-version-links()
+{
   local prefix="$1"
   local version_path="$2"
   local root link resolved listing
@@ -1847,7 +1914,8 @@ homebrew-overlay-remove-version-links() {
   done
 }
 
-homebrew-overlay-transaction-marker-id() {
+homebrew-overlay-transaction-marker-id()
+{
   local marker="$1"
   local marker_id=""
 
@@ -1862,11 +1930,13 @@ homebrew-overlay-transaction-marker-id() {
   printf '%s\n' "${marker_id}"
 }
 
-homebrew-overlay-read-owned-line() {
+homebrew-overlay-read-owned-line()
+{
   homebrew-overlay-read-line "$1" "${EUID}" 4096
 }
 
-homebrew-overlay-rack-is-exact-inherited-view() {
+homebrew-overlay-rack-is-exact-inherited-view()
+{
   local base_rack="$1"
   local local_rack="$2"
   local base_version local_version version target
@@ -1924,7 +1994,8 @@ homebrew-overlay-rack-is-exact-inherited-view() {
   [[ "${local_count}" -eq "${base_count}" ]]
 }
 
-homebrew-overlay-recover-formula-transactions() {
+homebrew-overlay-recover-formula-transactions()
+{
   local prefix="$1"
   local base_prefix="$2"
   local transactions="${prefix}/var/homebrew/overlay/transactions"
@@ -2061,9 +2132,9 @@ homebrew-overlay-recover-formula-transactions() {
       -f "${transaction}/version" && ! -L "${transaction}/version" &&
       -f "${transaction}/base_generation" && ! -L "${transaction}/base_generation" &&
       -f "${transaction}/state" && ! -L "${transaction}/state" ]] || {
-      echo "Error: incomplete overlay formula transaction: ${transaction}" >&2
-      return 1
-    }
+        echo "Error: incomplete overlay formula transaction: ${transaction}" >&2
+        return 1
+      }
     formula="$(homebrew-overlay-read-owned-line "${transaction}/formula")" || {
       echo "Error: unsafe overlay formula transaction metadata: ${transaction}/formula" >&2
       return 1
@@ -2135,8 +2206,8 @@ homebrew-overlay-recover-formula-transactions() {
           # Publication never exchanged the rack, or rollback already did.
           :
         elif [[ -z "${final_marker_id}" && -z "${replacement_marker_id}" &&
-                -z "${failed_marker_id}" ]] &&
-             homebrew-overlay-rack-is-exact-inherited-view "${base_rack}" "${local_rack}"
+          -z "${failed_marker_id}" ]] &&
+          homebrew-overlay-rack-is-exact-inherited-view "${base_rack}" "${local_rack}"
         then
           # Cleanup may have removed the transaction-owned rack before it
           # removed the journal. The restored inherited view is the durable
@@ -2169,8 +2240,8 @@ homebrew-overlay-recover-formula-transactions() {
         if [[ "${failed_marker_id}" != "${id}" ]]
         then
           if [[ -z "${final_marker_id}" && -z "${replacement_marker_id}" &&
-                -z "${failed_marker_id}" ]] &&
-             homebrew-overlay-rack-is-exact-inherited-view "${base_rack}" "${local_rack}"
+            -z "${failed_marker_id}" ]] &&
+            homebrew-overlay-rack-is-exact-inherited-view "${base_rack}" "${local_rack}"
           then
             :
           else
@@ -2184,9 +2255,9 @@ homebrew-overlay-recover-formula-transactions() {
         # when it carries the exact lower-prefix generation from the journal.
         [[ -d "${local_rack}" && ! -L "${local_rack}" &&
           -d "${final_version}" && ! -L "${final_version}" ]] || {
-          echo "Error: committed overlay formula rack is missing: ${local_rack}" >&2
-          return 1
-        }
+            echo "Error: committed overlay formula rack is missing: ${local_rack}" >&2
+            return 1
+          }
         [[ -f "${base_generation_marker}" && ! -L "${base_generation_marker}" ]] || {
           echo "Error: committed overlay formula has no safe base-generation marker: ${final_version}" >&2
           return 1
@@ -2269,7 +2340,7 @@ homebrew-overlay-recover-formula-transactions() {
     homebrew-overlay-valid-relative-path "${id}" || return 1
     [[ "${id}" != */* ]] || return 1
     if [[ -e "${transactions}/${id}" || -L "${transactions}/${id}" ||
-          -e "${transactions}/.new-${id}" || -L "${transactions}/.new-${id}" ]]
+      -e "${transactions}/.new-${id}" || -L "${transactions}/.new-${id}" ]]
     then
       continue
     fi
@@ -2301,7 +2372,8 @@ homebrew-overlay-recover-formula-transactions() {
 # left alone, including when its own child synchronizer commits the replacement.
 # After the owner exits, a durable replacement marker wins; otherwise the old
 # private keg is restored from the hidden backup.
-homebrew-overlay-recover-reinstall-backups() {
+homebrew-overlay-recover-reinstall-backups()
+{
   local prefix="$1"
   local base_prefix="$2"
   local failed_parent="${prefix}/Cellar/.homebrew-overlay-failed"
@@ -2359,8 +2431,8 @@ homebrew-overlay-recover-reinstall-backups() {
 
     metadata_complete=0
     if [[ -f "${root}/formula" && ! -L "${root}/formula" &&
-          -f "${root}/version" && ! -L "${root}/version" &&
-          -f "${root}/state" && ! -L "${root}/state" ]]
+      -f "${root}/version" && ! -L "${root}/version" &&
+      -f "${root}/state" && ! -L "${root}/state" ]]
     then
       formula="$(homebrew-overlay-read-owned-line "${root}/formula")" || {
         exec {owner_fd}>&-
@@ -2394,10 +2466,10 @@ homebrew-overlay-recover-reinstall-backups() {
         [[ -f "${root}/committed_base_generation" && ! -L "${root}/committed_base_generation" &&
           -f "${root}/committed_device" && ! -L "${root}/committed_device" &&
           -f "${root}/committed_inode" && ! -L "${root}/committed_inode" ]] || {
-          echo "Error: incomplete committed overlay reinstall metadata: ${root}" >&2
-          exec {owner_fd}>&-
-          return 1
-        }
+            echo "Error: incomplete committed overlay reinstall metadata: ${root}" >&2
+            exec {owner_fd}>&-
+            return 1
+          }
         committed_generation="$(homebrew-overlay-read-owned-line "${root}/committed_base_generation")" || {
           exec {owner_fd}>&-
           return 1
@@ -2565,7 +2637,8 @@ homebrew-overlay-recover-reinstall-backups() {
   done
 }
 
-homebrew-overlay-sync-unlocked() {
+homebrew-overlay-sync-unlocked()
+{
   local force="${1:-0}"
   local view_schema=bin-cask-v1
   local prefix configured_base base_prefix state_dir state_file stamp_file
@@ -2646,10 +2719,10 @@ homebrew-overlay-sync-unlocked() {
       old_local="${stamp_lines[1]}"
       old_state_digest="${stamp_lines[2]}"
       if [[ "${old_base}" == "${base_key}" && "${old_local}" == "${local_key}" ]] &&
-         homebrew-overlay-base-generation-valid "${old_state_digest}"
+        homebrew-overlay-base-generation-valid "${old_state_digest}"
       then
         if homebrew-overlay-fast-view-current \
-           "${prefix}" "${base_prefix}" "${state_file}" "${old_state_digest}"
+          "${prefix}" "${base_prefix}" "${state_file}" "${old_state_digest}"
         then
           status=0
         else
@@ -2687,10 +2760,10 @@ homebrew-overlay-sync-unlocked() {
   }
   [[ ! -e "${transaction_state}" && ! -L "${transaction_state}" &&
     ! -e "${transaction_desired}" && ! -L "${transaction_desired}" ]] || {
-    rm -f -- "${desired}"
-    echo "Error: overlay synchronization transaction was not recovered" >&2
-    return 1
-  }
+      rm -f -- "${desired}"
+      echo "Error: overlay synchronization transaction was not recovered" >&2
+      return 1
+    }
   homebrew-overlay-publish-temporary "${desired}" "${transaction_desired}" 0600 || {
     rm -f -- "${desired}"
     return 1
@@ -2707,7 +2780,7 @@ homebrew-overlay-sync-unlocked() {
   # remove the dirty marker. A live owner reaches this point only through its
   # inherited lock-owning descriptor.
   if [[ "${local_dirty}" -eq 1 &&
-     ("${finalize_mutation}" -eq 1 || -z "${HOMEBREW_OVERLAY_MUTATION_LOCK_FD:-}") ]]
+    ("${finalize_mutation}" -eq 1 || -z "${HOMEBREW_OVERLAY_MUTATION_LOCK_FD:-}") ]]
   then
     local_key="$(homebrew-overlay-recover-generation "${prefix}")" || return 1
   fi
@@ -2724,7 +2797,8 @@ ${view_schema}
 EOF_STAMP
 }
 
-homebrew-overlay-sync() {
+homebrew-overlay-sync()
+{
   local force=0
   local lock_file mutation_lock base_lock prefix base_prefix base_owner
   local inherited_mutation_fd="${HOMEBREW_OVERLAY_MUTATION_LOCK_FD:-}"
@@ -2775,9 +2849,9 @@ homebrew-overlay-sync() {
     then
       homebrew-overlay-inherited-lock-fd-valid \
         "${inherited_mutation_fd}" "${mutation_lock}" "${EUID}" 640 || {
-        echo "Error: unsafe inherited Homebrew overlay mutation lock descriptor" >&2
-        exit 1
-      }
+          echo "Error: unsafe inherited Homebrew overlay mutation lock descriptor" >&2
+          exit 1
+        }
       mutation_fd="${inherited_mutation_fd}"
     else
       if [[ -n "${owner_transaction_id}" || -n "${owner_transaction_fd}" ]]
@@ -2805,24 +2879,25 @@ homebrew-overlay-sync() {
       [[ "${owner_transaction_id}" =~ ^[A-Za-z0-9._-]+$ ]] &&
         homebrew-overlay-valid-relative-path "${owner_transaction_id}" &&
         [[ "${owner_transaction_id}" != */* ]] || {
-        echo "Error: invalid inherited overlay transaction identifier" >&2
-        exit 1
-      }
+          echo "Error: invalid inherited overlay transaction identifier" >&2
+          exit 1
+        }
       transactions="${prefix}/var/homebrew/overlay/transactions"
       owner_lock="${transactions}/.locks/${owner_transaction_id}.lock"
       homebrew-overlay-path-under "${owner_lock}" "${transactions}/.locks" || exit 1
       homebrew-overlay-inherited-lock-fd-valid \
         "${owner_transaction_fd}" "${owner_lock}" "${EUID}" 600 || {
-        echo "Error: unsafe inherited overlay transaction owner lock descriptor" >&2
-        exit 1
-      }
+          echo "Error: unsafe inherited overlay transaction owner lock descriptor" >&2
+          exit 1
+        }
     fi
 
     homebrew-overlay-sync-unlocked "${force}"
   ) 7<"${base_lock}" 9<>"${lock_file}"
 }
 
-homebrew-overlay-bootstrap() {
+homebrew-overlay-bootstrap()
+{
   homebrew-overlay-truthy "${HOMEBREW_OVERLAY:-}" || return 0
 
   [[ "$(uname -s)" == Linux ]] || {
@@ -2842,7 +2917,7 @@ homebrew-overlay-bootstrap() {
   fi
 
   if homebrew-overlay-prefix-writable "${HOMEBREW_PREFIX}" &&
-     ! homebrew-overlay-truthy "${HOMEBREW_OVERLAY_FORCE:-}"
+    ! homebrew-overlay-truthy "${HOMEBREW_OVERLAY_FORCE:-}"
   then
     # Recover a crash-dirty administrator generation only while holding the
     # same global mutation lock used by package changes. A live mutation makes

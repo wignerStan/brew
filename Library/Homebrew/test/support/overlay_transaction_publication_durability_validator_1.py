@@ -83,7 +83,7 @@ for fragment in required_cleanup:
     if fragment not in cleanup:
         raise SystemExit(f"missing durable transaction cleanup: {fragment}")
 
-recovery = body(shell, "homebrew-overlay-recover-formula-transactions() {\n", "\nhomebrew-overlay-sync-unlocked() {")
+recovery = body(shell, "homebrew-overlay-recover-formula-transactions()", "\nhomebrew-overlay-sync-unlocked()")
 for forbidden in ("mv -T --", 'rm -f -- "${final_marker}"'):
     if forbidden in recovery:
         raise SystemExit(f"non-durable recovery operation remains: {forbidden}")

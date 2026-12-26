@@ -9,7 +9,8 @@ source "${repo}/Library/Homebrew/utils/overlay.sh"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/homebrew-overlay-locks.XXXXXX")"
 owner_pid=""
-cleanup() {
+cleanup()
+{
   if [[ -n "${owner_pid}" ]] && kill -0 "${owner_pid}" 2>/dev/null
   then
     kill "${owner_pid}" 2>/dev/null || true
@@ -19,7 +20,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-make_case() {
+make_case()
+{
   local root="$1"
   mkdir -p \
     "${root}/base/Cellar/foo/1.0" \
@@ -34,7 +36,8 @@ make_case() {
   homebrew-overlay-ensure-generation "${root}/user"
 }
 
-activate() {
+activate()
+{
   local root="$1"
   export HOMEBREW_PREFIX="${root}/user"
   export HOMEBREW_OVERLAY_BASE_PREFIX="${root}/base"
@@ -117,8 +120,8 @@ fi
 grep -q 'administrator Homebrew prefix is being mutated' "${case_base_live}/sync.err"
 test ! -e "${case_base_live}/user/Cellar/transient"
 if HOMEBREW_OVERLAY_BASE_PREFIX="${case_base_live}/base" \
-   bash "${repo}/Library/Homebrew/utils/overlay.sh" --base-generation \
-   >"${case_base_live}/generation.out" 2>"${case_base_live}/generation.err"
+  bash "${repo}/Library/Homebrew/utils/overlay.sh" --base-generation \
+  >"${case_base_live}/generation.out" 2>"${case_base_live}/generation.err"
 then
   echo 'base-generation read crossed a live administrator mutation' >&2
   exit 1

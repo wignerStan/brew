@@ -10,7 +10,8 @@ source "${repo}/Library/Homebrew/utils/overlay.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/homebrew-overlay-transaction-integrity.XXXXXX")"
 trap 'rm -rf -- "${work}"' EXIT
 
-make_case() {
+make_case()
+{
   local root="$1"
   mkdir -p \
     "${root}/base/Cellar/foo/2.0/bin" \
@@ -29,7 +30,8 @@ make_case() {
   homebrew-overlay-ensure-generation "${root}/user"
 }
 
-write_journal() {
+write_journal()
+{
   local root="$1" id="$2" state="$3"
   local transaction="${root}/user/var/homebrew/overlay/transactions/${id}"
   local generation
@@ -41,7 +43,8 @@ write_journal() {
   printf '%s\n' "${state}" >"${transaction}/state"
 }
 
-activate() {
+activate()
+{
   local root="$1"
   export HOMEBREW_PREFIX="${root}/user"
   export HOMEBREW_OVERLAY_BASE_PREFIX="${root}/base"

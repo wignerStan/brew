@@ -10,7 +10,8 @@ source "${repo}/Library/Homebrew/utils/overlay.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/homebrew-overlay-rack-exactness.XXXXXX")"
 trap 'rm -rf -- "${work}"' EXIT
 
-make_case() {
+make_case()
+{
   local root="$1"
   mkdir -p \
     "${root}/base/Cellar/foo/2.0/bin" "${root}/base/opt" "${root}/base/var/homebrew/linked" \
@@ -26,7 +27,8 @@ make_case() {
   homebrew-overlay-ensure-generation "${root}/user"
 }
 
-write_journal() {
+write_journal()
+{
   local root="$1"
   local id="$2"
   local state="$3"
@@ -38,7 +40,8 @@ write_journal() {
   printf '%s\n' "${state}" >"${tx}/state"
 }
 
-activate() {
+activate()
+{
   local root="$1"
   export HOMEBREW_PREFIX="${root}/user"
   export HOMEBREW_OVERLAY_BASE_PREFIX="${root}/base"

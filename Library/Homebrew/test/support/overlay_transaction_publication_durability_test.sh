@@ -26,7 +26,8 @@ exec {mutation_fd}<>"${lock_file}"
 flock -x "${mutation_fd}"
 
 sync_log="${work}/sync.log"
-sync() {
+sync()
+{
   printf '%s\0' "$@" >>"${sync_log}"
   command sync "$@"
 }

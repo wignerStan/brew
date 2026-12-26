@@ -32,7 +32,8 @@ finally:
     os.close(fd)
 PY
 
-make_prefix() {
+make_prefix()
+{
   local prefix="$1"
   mkdir -p "${prefix}/Cellar" "${prefix}/var/homebrew/locks" \
     "${prefix}/var/homebrew/overlay/transactions/.locks" \
