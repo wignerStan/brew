@@ -99,15 +99,19 @@ RSpec.describe InstalledDependents do
       tab_dependencies(keg, deps, homebrew_version: "1.1.5")
     end
 
-    specify "a local replacement can be removed when an administrator fallback remains" do
-      dependent = setup_test_keg("bar", "1.0") do
-        T.bind(self, T.class_of(Formula))
-        depends_on "foo"
+    context "with an administrator fallback" do
+      before do
+        dependent = setup_test_keg("bar", "1.0") do
+          T.bind(self, T.class_of(Formula))
+          depends_on "foo"
+        end
+        tab_dependencies dependent, [{ "full_name" => "foo", "version" => "1.0" }]
+        allow(Homebrew::Overlay).to receive(:base_formula_available?).with("foo").and_return(true)
       end
-      tab_dependencies dependent, [{ "full_name" => "foo", "version" => "1.0" }]
-      allow(Homebrew::Overlay).to receive(:base_formula_available?).with("foo").and_return(true)
 
-      expect(described_class.find_some_installed_dependents([keg])).to be_nil
+      it "allows removing the local replacement" do
+        expect(described_class.find_some_installed_dependents([keg])).to be_nil
+      end
     end
 
     context "with no Tap in Tab" do

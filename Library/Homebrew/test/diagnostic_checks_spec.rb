@@ -365,45 +365,37 @@ RSpec.describe Homebrew::Diagnostic::Checks do
     end
   end
 
-  specify "overlay mode suppresses destructive multiple-Cellar and non-default-prefix advice" do
-    allow(Homebrew::Overlay).to receive(:active?).and_return(true)
-    allow(Homebrew).to receive(:default_prefix?).and_return(false)
+  context "with an active overlay" do
+    let(:base) { mktmpdir/"base" }
 
-    expect(checks.check_multiple_cellars).to be_nil
-    expect(checks.check_homebrew_prefix).to be_nil
-  end
+    before do
+      allow(Homebrew::Overlay).to receive_messages(
+        active?:          true,
+        base_prefix:      base,
+        base_cellar:      base/"Cellar",
+        transactions_dir: HOMEBREW_PREFIX/"var/homebrew/overlay/transactions",
+        link_state_file:  HOMEBREW_PREFIX/"var/homebrew/overlay/view.state",
+      )
+    end
 
-  specify "#check_overlay_configuration reports an unavailable administrator base" do
-    allow(Homebrew::Overlay).to receive_messages(
-      active?:          true,
-      base_prefix:      Pathname("/missing/base"),
-      base_cellar:      Pathname("/missing/base/Cellar"),
-      transactions_dir: HOMEBREW_PREFIX/"var/homebrew/overlay/transactions",
-      link_state_file:  HOMEBREW_PREFIX/"var/homebrew/overlay/view.state",
-    )
+    it "suppresses multiple-Cellar and non-default-prefix advice", :aggregate_failures do
+      allow(Homebrew).to receive(:default_prefix?).and_return(false)
+      expect(checks.check_multiple_cellars).to be_nil
+      expect(checks.check_homebrew_prefix).to be_nil
+    end
 
-    findings = Array(checks.check_overlay_configuration)
-    expect(findings.join("\n")).to include("administrator Homebrew base is unavailable")
-  end
+    it "reports an unavailable administrator base" do
+      findings = Array(checks.check_overlay_configuration)
+      expect(findings.join("\n")).to include("administrator Homebrew base is unavailable")
+    end
 
-  specify "#check_overlay_configuration reports local formulae built against an older base" do
-    base = mktmpdir
-    base_cellar = base/"Cellar"
-    base_cellar.mkpath
-    stale_keg = HOMEBREW_CELLAR/"foo/1.0"
-
-    allow(Homebrew::Overlay).to receive_messages(
-      active?:               true,
-      base_prefix:           base,
-      base_cellar:           base_cellar,
-      transactions_dir:      HOMEBREW_PREFIX/"var/homebrew/overlay/transactions",
-      link_state_file:       HOMEBREW_PREFIX/"var/homebrew/overlay/view.state",
-      base_generation_drift: [stale_keg],
-    )
-
-    findings = Array(checks.check_overlay_configuration)
-    message = findings.join("\n")
-    expect(message).to include("different administrator base generation", stale_keg.to_s)
+    it "reports local formulae built against an older base" do
+      (base/"Cellar").mkpath
+      stale_keg = HOMEBREW_CELLAR/"foo/1.0"
+      allow(Homebrew::Overlay).to receive(:base_generation_drift).and_return([stale_keg])
+      findings = Array(checks.check_overlay_configuration)
+      expect(findings.join("\n")).to include("different administrator base generation", stale_keg.to_s)
+    end
   end
 
   specify "#check_homebrew_prefix" do

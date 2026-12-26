@@ -20,88 +20,88 @@ RSpec.describe Homebrew::Overlay::ReinstallSession do
       raise("expected an overlay reinstall session")
   end
 
-  it "does not intercept native or empty reinstall targets" do
+  it "does not intercept native or empty reinstall targets", :aggregate_failures do
     allow(Homebrew::Overlay).to receive(:active?).and_return(false)
-
     expect(described_class.build(keg, link_keg: false, verbose: false)).to be_nil
-
     allow(Homebrew::Overlay).to receive(:active?).and_return(true)
     expect(described_class.build(nil, link_keg: false, verbose: false)).to be_nil
   end
 
-  it "restores the inherited view after an inherited reinstall failure" do
-    allow(Homebrew::Overlay).to receive(:inherited_keg?).and_return(true)
-    session = build_session(link_keg: true, verbose: true)
+  context "with an inherited keg" do
+    before { allow(Homebrew::Overlay).to receive(:inherited_keg?).and_return(true) }
 
-    expect(keg).to receive(:unlink)
-    session.prepare!
-
-    expect(Homebrew::Overlay).to receive(:sync!)
-    session.rollback!
+    it "restores the inherited view after a reinstall failure", :aggregate_failures do
+      session = build_session(link_keg: true, verbose: true)
+      expect(keg).to receive(:unlink)
+      session.prepare!
+      expect(Homebrew::Overlay).to receive(:sync!)
+      session.rollback!
+    end
   end
 
-  it "discards a private backup after a successful reinstall" do
-    backup = instance_double(Homebrew::Overlay::ReinstallBackup)
-    session = build_session(link_keg: true, verbose: true)
+  context "with a private keg" do
+    let(:backup) { instance_double(Homebrew::Overlay::ReinstallBackup) }
 
-    allow(Homebrew::Overlay).to receive(:mutation_active?).and_return(false, true)
-    expect(Homebrew::Overlay).to receive(:begin_mutation!)
-    expect(keg).to receive(:unlink)
-    expect(Homebrew::Overlay::ReinstallBackup).to receive(:new).with(keg_path).and_return(backup)
-    expect(backup).to receive(:start!).and_return(backup)
-    session.prepare!
+    before do
+      allow(Homebrew::Overlay).to receive(:mutation_active?).and_return(false, true)
+      allow(Homebrew::Overlay).to receive(:begin_mutation!)
+      allow(keg).to receive(:unlink)
+      allow(Homebrew::Overlay::ReinstallBackup).to receive(:new).with(keg_path).and_return(backup)
+      allow(backup).to receive(:start!).and_return(backup)
+    end
 
-    expect(backup).to receive(:discard!)
-    expect(Homebrew::Overlay).to receive(:sync!).with(mutation: true)
-    session.commit!
-  end
+    def prepare_session(verbose:)
+      session = build_session(link_keg: true, verbose:)
+      session.prepare!
+      session
+    end
 
-  it "restores an uncommitted private backup and relinks it" do
-    backup = instance_double(Homebrew::Overlay::ReinstallBackup)
-    session = build_session(link_keg: true, verbose: true)
+    def expect_mutation
+      expect(Homebrew::Overlay).to receive(:begin_mutation!)
+      expect(keg).to receive(:unlink)
+      expect(Homebrew::Overlay::ReinstallBackup).to receive(:new).with(keg_path).and_return(backup)
+    end
 
-    allow(Homebrew::Overlay).to receive(:mutation_active?).and_return(false)
-    allow(Homebrew::Overlay).to receive(:begin_mutation!)
-    allow(keg).to receive(:unlink)
-    allow(Homebrew::Overlay::ReinstallBackup).to receive(:new).with(keg_path).and_return(backup)
-    allow(backup).to receive(:start!).and_return(backup)
-    session.prepare!
+    it "starts the backup under the mutation lock", :aggregate_failures do
+      expect_mutation
+      expect(backup).to receive(:start!).and_return(backup)
+      build_session(link_keg: true, verbose: true).prepare!
+    end
 
-    expect(backup).to receive(:committed_replacement?).and_return(false)
-    expect(backup).to receive(:restore!)
-    expect(keg).to receive(:link).with(verbose: true)
-    session.rollback!
-  end
+    it "discards the backup after a successful reinstall", :aggregate_failures do
+      session = prepare_session(verbose: true)
+      expect(backup).to receive(:discard!)
+      expect(Homebrew::Overlay).to receive(:sync!).with(mutation: true)
+      session.commit!
+    end
 
-  it "keeps a committed private replacement after a later native failure" do
-    backup = instance_double(Homebrew::Overlay::ReinstallBackup)
-    session = build_session(link_keg: true, verbose: false)
+    it "restores and relinks an uncommitted private backup", :aggregate_failures do
+      session = prepare_session(verbose: true)
+      expect(backup).to receive(:committed_replacement?).and_return(false)
+      expect(backup).to receive(:restore!)
+      expect(keg).to receive(:link).with(verbose: true)
+      session.rollback!
+    end
 
-    allow(Homebrew::Overlay).to receive(:mutation_active?).and_return(false, true)
-    allow(Homebrew::Overlay).to receive(:begin_mutation!)
-    allow(keg).to receive(:unlink)
-    allow(Homebrew::Overlay::ReinstallBackup).to receive(:new).with(keg_path).and_return(backup)
-    allow(backup).to receive(:start!).and_return(backup)
-    session.prepare!
+    it "keeps a committed replacement after a later native failure", :aggregate_failures do
+      session = prepare_session(verbose: false)
+      expect(backup).to receive(:committed_replacement?).and_return(true)
+      expect(backup).to receive(:discard!)
+      expect(Homebrew::Overlay).to receive(:sync!).with(mutation: true)
+      session.rollback!
+    end
 
-    expect(backup).to receive(:committed_replacement?).and_return(true)
-    expect(backup).to receive(:discard!)
-    expect(Homebrew::Overlay).to receive(:sync!).with(mutation: true)
-    session.rollback!
-  end
+    it "finishes a mutation when backup preparation fails", :aggregate_failures do
+      session = build_session(link_keg: false, verbose: false)
+      expect_failed_backup
+      expect { session.prepare! }.to raise_error(Homebrew::Overlay::TransactionFailure, "failed")
+      expect(Homebrew::Overlay).to receive(:sync!).with(mutation: true)
+      session.rollback!
+    end
 
-  it "finishes a mutation when private backup preparation fails" do
-    backup = instance_double(Homebrew::Overlay::ReinstallBackup)
-    session = build_session(link_keg: false, verbose: false)
-
-    allow(Homebrew::Overlay).to receive(:mutation_active?).and_return(false, true)
-    expect(Homebrew::Overlay).to receive(:begin_mutation!)
-    expect(keg).to receive(:unlink)
-    allow(Homebrew::Overlay::ReinstallBackup).to receive(:new).with(keg_path).and_return(backup)
-    expect(backup).to receive(:start!).and_raise(Homebrew::Overlay::TransactionFailure, "failed")
-
-    expect { session.prepare! }.to raise_error(Homebrew::Overlay::TransactionFailure, "failed")
-    expect(Homebrew::Overlay).to receive(:sync!).with(mutation: true)
-    session.rollback!
+    def expect_failed_backup
+      expect_mutation
+      expect(backup).to receive(:start!).and_raise(Homebrew::Overlay::TransactionFailure, "failed")
+    end
   end
 end

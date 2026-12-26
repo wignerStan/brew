@@ -7,11 +7,14 @@ require "overlay"
 RSpec.describe Homebrew::Overlay, :needs_linux do
   let(:root) { mktmpdir }
   let(:prefix) { root/"home/.linuxbrew" }
-  let(:user_cellar) { prefix/"Cellar" }
   let(:base_prefix) { root/"home/linuxbrew/.linuxbrew" }
-  let(:base_cellar) { base_prefix/"Cellar" }
   let(:formula) { instance_double(Formula, name: "foo", pkg_version: PkgVersion.parse("2.0")) }
-  let(:base_generation) { "a" * 64 }
+
+  def user_cellar = prefix/"Cellar"
+  def base_cellar = base_prefix/"Cellar"
+  def base_generation = "a" * 64
+  def state_file = prefix/"var/homebrew/overlay/view.state"
+  def lock_path = prefix/"var/homebrew/locks/overlay-mutation.lock"
 
   before do
     user_cellar.mkpath
@@ -33,12 +36,7 @@ RSpec.describe Homebrew::Overlay, :needs_linux do
     # rubocop:disable Homebrew/NoInstanceVariableAccessInTests
     described_class.instance_variable_set(:@atomic_exchange_supported, false)
     # rubocop:enable Homebrew/NoInstanceVariableAccessInTests
-    allow(described_class).to receive(:atomic_exchange!) do |left, right|
-      temporary = left.parent/".homebrew-overlay-rspec-exchange"
-      left.rename(temporary)
-      right.rename(left)
-      temporary.rename(right)
-    end
+    allow(described_class).to receive(:atomic_exchange!) { |left, right| exchange(left, right) }
     Formula.clear_cache
     Keg.clear_cache
   end
@@ -71,349 +69,375 @@ RSpec.describe Homebrew::Overlay, :needs_linux do
       raise("expected an overlay formula transaction")
   end
 
-  it "fsyncs each parent after publishing a new owned directory entry" do
-    target = prefix/"durability/first/second"
-    fsynced_parents = T.let([], T::Array[Pathname])
+  def exchange(left, right)
+    temporary = left.parent/".homebrew-overlay-rspec-exchange"
+    left.rename(temporary)
+    right.rename(left)
+    temporary.rename(right)
+  end
+
+  def write_state(contents)
+    state_file.binwrite(contents)
+    state_file.chmod 0600
+    described_class.clear_caches!
+  end
+
+  def link_to(target, path)
+    path.dirname.mkpath
+    FileUtils.ln_s(target, path)
+    path
+  end
+
+  def managed_link(relative)
+    target = base_prefix/relative
+    link = link_to(target, prefix/relative)
+    write_state("#{relative}\0#{target}\0")
+    link
+  end
+
+  def with_replaced_file(path)
+    opened = root/"opened"
+    replacement = root/"replacement"
+    replacement.binwrite(path.binread)
+    replacement.chmod 0600
+    flags = File::RDONLY | File::NOFOLLOW
+    allow(File).to receive(:open).and_call_original
+    expect(File).to receive(:open).with(path, flags).and_wrap_original do |original, *arguments|
+      file = original.call(*arguments)
+      path.rename(opened)
+      replacement.rename(path)
+      file
+    end
+    yield
+  ensure
+    if opened&.exist?
+      path.unlink if path.exist? || path.symlink?
+      opened.rename(path)
+    end
+  end
+
+  def lock_available?(lock)
+    system("flock", "-xn", lock.to_s, "-c", "true", out: File::NULL, err: File::NULL)
+  end
+
+  def record_directory_syncs
+    parents = T.let([], T::Array[Pathname])
     allow(described_class).to receive(:fsync_directory!).and_wrap_original do |original, path, **options|
-      fsynced_parents << path
+      parents << path
       original.call(path, **options)
     end
+    parents
+  end
 
+  it "fsyncs each parent after publishing a new owned directory entry", :aggregate_failures do
+    target = prefix/"durability/first/second"
+    parents = record_directory_syncs
     described_class.ensure_owned_directory!(target)
-
-    expect(fsynced_parents).to eq([prefix, prefix/"durability", prefix/"durability/first"])
+    expect(parents).to eq([prefix, prefix/"durability", prefix/"durability/first"])
     expect(target).to be_a_directory
   end
 
-  it "recognizes a symlinked administrator rack and keg as inherited" do
+  it "recognizes a symlinked administrator rack and keg as inherited", :aggregate_failures do
     add_base_formula("foo", "1.0")
-
     expect(described_class.inherited_rack?(user_cellar/"foo")).to be(true)
     expect(described_class.inherited_keg?(user_cellar/"foo/1.0")).to be(true)
     expect(described_class.local_realizations?("foo")).to be(false)
   end
 
-  it "resolves state-authorized double-hop inherited opt and linked keg records" do
-    base_keg = add_base_formula("foo", "1.0")
-    base_opt = base_prefix/"opt/foo"
-    base_linked = base_prefix/"var/homebrew/linked/foo"
-    user_opt = prefix/"opt/foo"
-    user_linked = prefix/"var/homebrew/linked/foo"
+  context "with inherited keg records" do
+    let(:base_keg) { add_base_formula("foo", "1.0") }
 
-    [base_opt, base_linked, user_opt, user_linked].each { |path| path.dirname.mkpath }
-    FileUtils.ln_s(base_keg, base_opt)
-    FileUtils.ln_s(base_keg, base_linked)
-    FileUtils.ln_s(base_opt, user_opt)
-    FileUtils.ln_s(base_linked, user_linked)
-    state_file = prefix/"var/homebrew/overlay/view.state"
-    state_file.binwrite("opt/foo\0#{base_opt}\0var/homebrew/linked/foo\0#{base_linked}\0")
-    state_file.chmod 0600
-    described_class.clear_caches!
+    before do
+      opt = link_to(base_keg, base_prefix/"opt/foo")
+      linked = link_to(base_keg, base_prefix/"var/homebrew/linked/foo")
+      link_to(opt, prefix/"opt/foo")
+      link_to(linked, prefix/"var/homebrew/linked/foo")
+      write_state("opt/foo\0#{opt}\0var/homebrew/linked/foo\0#{linked}\0")
+    end
 
-    keg = Keg.new(base_keg)
-    expect(described_class.keg_record_target(user_opt)).to eq(base_keg)
-    expect(described_class.keg_record_target(user_linked)).to eq(base_keg)
-    expect(keg).to be_optlinked
-    expect(keg).to be_linked
+    it "resolves authorised double-hop opt and linked records", :aggregate_failures do
+      keg = Keg.new(base_keg)
+      expect(described_class.keg_record_target(prefix/"opt/foo")).to eq(base_keg)
+      expect(described_class.keg_record_target(prefix/"var/homebrew/linked/foo")).to eq(base_keg)
+      expect(keg).to be_optlinked
+      expect(keg).to be_linked
+    end
   end
 
-  it "rejects an overlay-managed record whose final target escapes the base Cellar" do
+  it "rejects a managed record whose final target escapes the base Cellar" do
     outside = root/"outside/foo/1.0"
     outside.mkpath
-    base_opt = base_prefix/"opt/foo"
-    user_opt = prefix/"opt/foo"
-    base_opt.dirname.mkpath
-    user_opt.dirname.mkpath
-    FileUtils.ln_s(outside, base_opt)
-    FileUtils.ln_s(base_opt, user_opt)
-    state_file = prefix/"var/homebrew/overlay/view.state"
-    state_file.dirname.mkpath
-    state_file.binwrite("opt/foo\0#{base_opt}\0")
-    state_file.chmod 0600
-    described_class.clear_caches!
-
-    expect(described_class.keg_record_target(user_opt)).to be_nil
+    link_to(outside, base_prefix/"opt/foo")
+    expect(described_class.keg_record_target(managed_link("opt/foo"))).to be_nil
   end
 
   it "does not fully resolve an unmanaged user keg record" do
-    base_keg = add_base_formula("foo", "1.0")
-    intermediate = prefix/"unmanaged-intermediate"
-    record = prefix/"opt/foo"
-    record.dirname.mkpath
-    FileUtils.ln_s(base_keg, intermediate)
-    FileUtils.ln_s(intermediate, record)
-
+    intermediate = link_to(add_base_formula("foo", "1.0"), prefix/"unmanaged-intermediate")
+    record = link_to(intermediate, prefix/"opt/foo")
     expect(described_class.keg_record_target(record)).to eq(intermediate)
   end
 
-  it "holds a descriptor-bound shared lease on the administrator mutation lock" do
-    lock = base_prefix/"var/homebrew/locks/overlay-mutation.lock"
-    lock.dirname.mkpath
-    lock.write("")
-    lock.chmod 0640
+  context "with an administrator mutation lock" do
+    let(:lock) { base_prefix/"var/homebrew/locks/overlay-mutation.lock" }
 
-    lease = described_class.acquire_base_mutation_lease
-    expect(system("flock", "-xn", lock.to_s, "-c", "true", out: File::NULL, err: File::NULL)).to be(false)
-    described_class.release_base_mutation_lease(lease)
-    expect(system("flock", "-xn", lock.to_s, "-c", "true", out: File::NULL, err: File::NULL)).to be(true)
+    before do
+      lock.dirname.mkpath
+      lock.write("")
+      lock.chmod 0640
+    end
+
+    it "holds a descriptor-bound shared lease", :aggregate_failures do
+      lease = described_class.acquire_base_mutation_lease
+      expect(lock_available?(lock)).to be(false)
+      described_class.release_base_mutation_lease(lease)
+      expect(lock_available?(lock)).to be(true)
+    end
   end
 
-  it "probes atomic exchange on the active Cellar before inherited replacement" do
+  def expect_exchange_probe
     mutation_active = T.let(false, T::Boolean)
     allow(described_class).to receive(:mutation_active?) { mutation_active }
     expect(described_class).to receive(:begin_mutation!) { mutation_active = true }
     expect(described_class).to receive(:sync!).with(mutation: true) { mutation_active = false }
-    expect(described_class).to receive(:atomic_exchange!).twice do |left, right|
-      temporary = left.parent/"exchange-temporary"
-      left.rename(temporary)
-      right.rename(left)
-      temporary.rename(right)
-    end
+    expect(described_class).to receive(:atomic_exchange!).twice { |left, right| exchange(left, right) }
+  end
 
-    described_class.ensure_atomic_exchange_supported!
-    described_class.ensure_atomic_exchange_supported!
+  it "probes atomic exchange on the active Cellar only once", :aggregate_failures do
+    expect_exchange_probe
+    2.times { described_class.ensure_atomic_exchange_supported! }
     expect(user_cellar/".homebrew-overlay-staging").to be_a_directory
     expect((user_cellar/".homebrew-overlay-staging").children).to be_empty
   end
 
-  it "builds an inherited replacement in a staging rack" do
-    base_keg = add_base_formula("foo", "1.0")
-    transaction = begin_transaction!
+  context "with a staged replacement" do
+    let(:transaction) { begin_transaction! }
 
-    owner_lock = prefix/"var/homebrew/overlay/transactions/.locks/#{transaction.id}.lock"
-    expect(owner_lock).to be_a_file
-    expect(system("flock", "-xn", owner_lock.to_s, "-c", "true", out: File::NULL, err: File::NULL)).to be(false)
-    expect(described_class.install_rack("foo")).to eq(transaction.staging_rack)
-    expect(transaction.staging_rack).to be_a_directory
-    expect(user_cellar/"foo").to be_a_symlink
-    expect((user_cellar/"foo").realpath).to eq(base_keg.parent)
-    pending_journal = transaction.transaction_dir.parent/".new-#{transaction.id}"
-    expect(pending_journal).not_to exist
-    expect(transaction.transaction_dir.stat.mode & 0777).to eq(0700)
-    expect(transaction.transaction_dir.children.map { |path| path.basename.to_s }.sort).to eq(
-      %w[base_generation formula state version],
-    )
-    transaction.transaction_dir.children.each do |path|
-      expect(path).to be_a_file
-      expect(path).not_to be_a_symlink
-      expect(path.stat.mode & 0777).to eq(0600)
+    def owner_lock = prefix/"var/homebrew/overlay/transactions/.locks/#{transaction.id}.lock"
+    def journal = transaction.transaction_dir
+    def final_marker = transaction.final_version/".brew-overlay-transaction"
+    def base_version = "1.0"
+
+    before do
+      add_base_formula("foo", base_version)
+      transaction
     end
-    expect((transaction.transaction_dir/"state").read).to eq("staging\n")
-    expect((transaction.transaction_dir/"base_generation").read).to eq("#{base_generation}\n")
-  ensure
-    transaction&.rollback!
-  end
 
-  it "recovers the staging rack from the build subprocess environment" do
-    add_base_formula("foo", "1.0")
-    transaction = begin_transaction!
-    described_class.unregister_transaction("foo", transaction)
+    after { transaction.rollback! unless transaction.finished? }
 
-    with_env(HOMEBREW_OVERLAY_INSTALL_TRANSACTION_ID: transaction.id) do
+    it "holds the owner lock during staging", :aggregate_failures do
+      expect(owner_lock).to be_a_file
+      expect(lock_available?(owner_lock)).to be(false)
+    end
+
+    it "stages the replacement without replacing the inherited rack", :aggregate_failures do
       expect(described_class.install_rack("foo")).to eq(transaction.staging_rack)
-      expect(described_class.install_rack("other")).to be_nil
-      transaction.staging_version.mkpath
-      expect(Homebrew::Overlay.valid_keg_path?(transaction.staging_version)).to be(true)
+      expect(transaction.staging_rack).to be_a_directory
+      expect(user_cellar/"foo").to be_a_symlink
+      expect((user_cellar/"foo").realpath).to eq(base_cellar/"foo")
     end
-  ensure
-    transaction&.rollback!
-  end
 
-  it "rejects symlinked formula transaction control directories" do
-    add_base_formula("foo", "1.0")
-    outside = root/"outside-staging"
-    outside.mkpath
-    FileUtils.ln_s(outside, user_cellar/".homebrew-overlay-staging")
+    it "publishes a complete private journal", :aggregate_failures do
+      expect(journal.parent/".new-#{transaction.id}").not_to exist
+      expect(journal.stat.mode & 0777).to eq(0700)
+      expect(journal.children.map { |path| path.basename.to_s }.sort).to eq(%w[base_generation formula state version])
+      expect((journal/"state").read).to eq("staging\n")
+      expect((journal/"base_generation").read).to eq("#{base_generation}\n")
+    end
 
-    expect do
-      described_class.begin_formula_transaction(formula, base_generation:)
-    end.to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe overlay directory component/)
-    expect(outside.children).to be_empty
-  end
+    it "protects every journal entry", :aggregate_failures do
+      journal.children.each do |path|
+        expect(path).to be_a_file
+        expect(path).not_to be_a_symlink
+        expect(path.stat.mode & 0777).to eq(0600)
+      end
+    end
 
-  it "rejects hard-linked transaction owner locks before cleanup" do
-    add_base_formula("foo", "1.0")
-    transaction = begin_transaction!
-    owner_lock = prefix/"var/homebrew/overlay/transactions/.locks/#{transaction.id}.lock"
-    peer = root/"owner-lock-peer"
-    FileUtils.ln(owner_lock, peer)
+    context "with a build subprocess" do
+      before do
+        described_class.unregister_transaction("foo", transaction)
+        ENV["HOMEBREW_OVERLAY_INSTALL_TRANSACTION_ID"] = transaction.id
+      end
 
-    expect do
+      it "recovers only the matching staging rack", :aggregate_failures do
+        expect(described_class.install_rack("foo")).to eq(transaction.staging_rack)
+        expect(described_class.install_rack("other")).to be_nil
+        transaction.staging_version.mkpath
+        expect(described_class.valid_keg_path?(transaction.staging_version)).to be(true)
+      end
+    end
+
+    def with_hard_link(path)
+      peer = root/"peer"
+      FileUtils.ln(path, peer)
+      yield peer
+    ensure
+      peer.unlink if peer.exist?
       transaction.rollback!
-    end.to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe overlay transaction owner lock/)
-    expect(peer.read).to eq("")
-    expect(transaction.transaction_dir).to be_a_directory
-
-    peer.unlink
-    transaction.rollback!
-    expect(transaction.finished?).to be(true)
-  end
-
-  it "atomically publishes a native version-union rack and commits it" do
-    base_keg = add_base_formula("foo", "1.0")
-    transaction = begin_transaction!
-    stage(transaction)
-
-    transaction.publish!
-
-    expect(described_class.install_rack("foo")).to be_nil
-    expect(user_cellar/"foo").to be_a_directory
-    expect(user_cellar/"foo").not_to be_a_symlink
-    expect(user_cellar/"foo/2.0").to be_a_directory
-    expect(user_cellar/"foo/1.0").to be_a_symlink
-    expect((user_cellar/"foo/1.0").realpath).to eq(base_keg)
-    expect(transaction.replacement_rack).to be_a_symlink
-    expect(user_cellar/"foo/2.0/.brew-overlay-transaction").to exist
-    expect((user_cellar/"foo/2.0/bin/foo").read).to eq("prefix=#{user_cellar}/foo/2.0\n")
-    expect((user_cellar/"foo/2.0/absolute-link").readlink.to_s).to eq((user_cellar/"foo/2.0/bin/foo").to_s)
-
-    expect(described_class).to receive(:sync!)
-    transaction.commit!
-
-    expect(user_cellar/"foo/2.0/.brew-overlay-transaction").not_to exist
-    expect((user_cellar/"foo/2.0/.brew-overlay-base-generation").read).to eq("#{base_generation}\n")
-    expect(transaction.transaction_dir).not_to exist
-    expect(transaction.replacement_rack).not_to exist
-  end
-
-  it "persists transaction publication metadata before advancing journal states" do
-    add_base_formula("foo", "1.0")
-    transaction = begin_transaction!
-    stage(transaction)
-    events = T.let([], T::Array[T.untyped])
-    state_file = transaction.transaction_dir/"state"
-    staged_transaction_marker = transaction.replacement_rack/transaction.version/".brew-overlay-transaction"
-    final_transaction_marker = transaction.final_version/".brew-overlay-transaction"
-    base_marker = transaction.final_version/".brew-overlay-base-generation"
-
-    allow(described_class).to receive(:durable_atomic_write!).and_wrap_original do |original, path, contents, mode:|
-      events << [:write, path, contents]
-      original.call(path, contents, mode:)
-    end
-    allow(described_class).to receive(:fsync_directory!).and_wrap_original do |original, path, **options|
-      events << [:fsync, path]
-      original.call(path, **options)
-    end
-    allow(described_class).to receive(:fsync_tree!).and_wrap_original do |original, path|
-      events << [:fsync_tree, path]
-      original.call(path)
-    end
-    allow(described_class).to receive(:atomic_exchange!) do |left, right|
-      events << [:exchange, left, right]
-      temporary = left.parent/".homebrew-overlay-rspec-exchange"
-      left.rename(temporary)
-      right.rename(left)
-      temporary.rename(right)
-    end
-    allow(described_class).to receive(:durable_unlink!).and_wrap_original do |original, path|
-      events << [:unlink, path]
-      original.call(path)
-    end
-    allow(described_class).to receive(:mark_reinstall_committed!).and_wrap_original do |original, name, version, path|
-      events << [:reinstall_commit, name, version, path]
-      original.call(name, version, path)
     end
 
-    transaction.publish!
-    transaction.commit!
+    def expect_failed_rollback
+      expect { transaction.rollback! }
+        .to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe overlay transaction owner lock/)
+      expect(journal).to be_a_directory
+    end
 
-    expected = [
-      [:write, staged_transaction_marker, "#{transaction.id}\n"],
-      [:fsync, transaction.staging_rack],
-      [:fsync, transaction.replacement_rack],
-      [:write, state_file, "publishing\n"],
-      [:exchange, transaction.final_rack, transaction.replacement_rack],
-      [:write, state_file, "published\n"],
-      [:fsync_tree, transaction.final_version],
-      [:write, base_marker, "#{base_generation}\n"],
-      [:write, state_file, "committing\n"],
-      [:reinstall_commit, "foo", "2.0", transaction.final_version],
-      [:unlink, final_transaction_marker],
-      [:write, state_file, "committed\n"],
-    ]
-    positions = expected.map { |event| events.index(event) }
-    expect(positions).to eq(positions.compact.sort)
-  end
+    it "rejects hard-linked owner locks before cleanup", :aggregate_failures do
+      with_hard_link(owner_lock) do |peer|
+        expect_failed_rollback
+        expect(peer.read).to eq("")
+      end
+      expect(transaction.finished?).to be(true)
+    end
 
-  it "does not accept a hard-linked transaction marker" do
-    add_base_formula("foo", "1.0")
-    transaction = begin_transaction!
-    stage(transaction)
-    transaction.publish!
-    marker = transaction.final_version/".brew-overlay-transaction"
-    peer = root/"transaction-marker-peer"
-    FileUtils.ln(marker, peer)
+    def publish
+      stage(transaction)
+      transaction.publish!
+    end
 
-    expect do
+    context "with a published transaction" do
+      before { publish }
+
+      it "presents a native rack with private and inherited versions", :aggregate_failures do
+        expect(described_class.install_rack("foo")).to be_nil
+        expect(user_cellar/"foo").to be_a_directory
+        expect(user_cellar/"foo").not_to be_a_symlink
+        expect(user_cellar/"foo/1.0").to be_a_symlink
+        expect((user_cellar/"foo/1.0").realpath).to eq(base_cellar/"foo/1.0")
+      end
+
+      it "relocates private content and preserves the replacement rack for rollback", :aggregate_failures do
+        keg = user_cellar/"foo/2.0"
+        expect(keg).to be_a_directory
+        expect((keg/"bin/foo").read).to eq("prefix=#{keg}\n")
+        expect((keg/"absolute-link").readlink).to eq(keg/"bin/foo")
+        expect(transaction.replacement_rack).to be_a_symlink
+      end
+
+      it "commits the generation before retiring the transaction", :aggregate_failures do
+        expect(final_marker).to exist
+        expect(described_class).to receive(:sync!)
+        transaction.commit!
+        expect(final_marker).not_to exist
+        expect((transaction.final_version/".brew-overlay-base-generation").read).to eq("#{base_generation}\n")
+      end
+
+      it "removes the journal and replacement rack on commit", :aggregate_failures do
+        transaction.commit!
+        expect(journal).not_to exist
+        expect(transaction.replacement_rack).not_to exist
+      end
+
+      def expect_marker_rejection
+        expect { transaction.commit! }.to raise_error(
+          Homebrew::Overlay::TransactionFailure,
+          /unsafe overlay formula transaction marker/,
+        )
+      end
+
+      it "rejects a hard-linked transaction marker", :aggregate_failures do
+        with_hard_link(final_marker) do |peer|
+          expect_marker_rejection
+          expect(peer.read).to eq("#{transaction.id}\n")
+        end
+        expect(transaction.finished?).to be(true)
+      end
+
+      it "rejects a transaction marker replaced after opening" do
+        with_replaced_file(final_marker) { expect_marker_rejection }
+      end
+    end
+
+    context "when restoring the same inherited version" do
+      def base_version = "2.0"
+
+      before { publish }
+
+      it "has published a private directory before rollback", :aggregate_failures do
+        expect(user_cellar/"foo").to be_a_directory
+        expect(user_cellar/"foo/2.0").to be_a_directory
+      end
+
+      it "atomically restores the original rack on rollback", :aggregate_failures do
+        transaction.rollback!
+        expect(user_cellar/"foo").to be_a_symlink
+        expect((user_cellar/"foo").realpath).to eq(base_cellar/"foo")
+        expect((user_cellar/"foo/2.0").realpath).to eq(base_cellar/"foo/2.0")
+        expect(journal).not_to exist
+      end
+    end
+
+    it "discards staging without touching the inherited rack", :aggregate_failures do
+      stage(transaction)
+      transaction.rollback!
+      expect(user_cellar/"foo").to be_a_symlink
+      expect((user_cellar/"foo/1.0").realpath).to eq(base_cellar/"foo/1.0")
+      expect(transaction.staging_version).not_to exist
+    end
+
+    def capture_publication_events
+      events = []
+      {
+        durable_atomic_write!:     :write,
+        fsync_directory!:          :fsync,
+        fsync_tree!:               :fsync_tree,
+        durable_unlink!:           :unlink,
+        mark_reinstall_committed!: :reinstall_commit,
+      }.each do |operation, kind|
+        allow(described_class).to receive(operation).and_wrap_original do |original, *arguments, **options|
+          events << [kind, *arguments]
+          original.call(*arguments, **options)
+        end
+      end
+      allow(described_class).to receive(:atomic_exchange!) do |left, right|
+        events << [:exchange, left, right]
+        exchange(left, right)
+      end
+      events
+    end
+
+    def expected_publication_events
+      staged_marker = transaction.replacement_rack/transaction.version/".brew-overlay-transaction"
+      base_marker = transaction.final_version/".brew-overlay-base-generation"
+      state_file = journal/"state"
+      [
+        [:write, staged_marker, "#{transaction.id}\n"],
+        [:fsync, transaction.staging_rack],
+        [:fsync, transaction.replacement_rack],
+        [:write, state_file, "publishing\n"],
+        [:exchange, transaction.final_rack, transaction.replacement_rack],
+        [:write, state_file, "published\n"],
+        [:fsync_tree, transaction.final_version],
+        [:write, base_marker, "#{base_generation}\n"],
+        [:write, state_file, "committing\n"],
+        [:reinstall_commit, "foo", "2.0", transaction.final_version],
+        [:unlink, final_marker],
+        [:write, state_file, "committed\n"],
+      ]
+    end
+
+    it "persists publication metadata before advancing journal states" do
+      events = capture_publication_events
+      publish
       transaction.commit!
-    end.to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe overlay formula transaction marker/)
-    expect(peer.read).to eq("#{transaction.id}\n")
-
-    peer.unlink
-    transaction.rollback!
-    expect(transaction.finished?).to be(true)
+      positions = expected_publication_events.map { |event| events.index(event) }
+      expect(positions).to eq(positions.compact.sort)
+    end
   end
 
-  it "rejects a transaction marker path replaced after opening" do
-    transaction = T.let(nil, T.nilable(Homebrew::Overlay::FormulaTransaction))
-    marker = T.let(nil, T.nilable(Pathname))
-    opened_marker = T.let(nil, T.nilable(Pathname))
+  context "with a symlinked staging directory" do
+    let(:outside) { root/"outside-staging" }
 
-    add_base_formula("foo", "1.0")
-    transaction = begin_transaction!
-    stage(transaction)
-    transaction.publish!
-    marker = transaction.final_version/".brew-overlay-transaction"
-    opened_marker = root/"opened-transaction-marker"
-    replacement = root/"replacement-transaction-marker"
-    replacement.write("#{transaction.id}\n")
-    replacement.chmod 0600
-    flags = File::RDONLY | File::NOFOLLOW
-
-    allow(File).to receive(:open).and_call_original
-    expect(File).to receive(:open).with(marker, flags).and_wrap_original do |original, *arguments|
-      file = original.call(*arguments)
-      marker.rename(opened_marker)
-      replacement.rename(marker)
-      file
+    before do
+      add_base_formula("foo", "1.0")
+      outside.mkpath
+      link_to(outside, user_cellar/".homebrew-overlay-staging")
     end
 
-    expect do
-      transaction.commit!
-    end.to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe overlay formula transaction marker/)
-  ensure
-    marker.unlink if marker&.exist? || marker&.symlink?
-    opened_marker&.rename(marker) if opened_marker&.exist?
-    transaction&.rollback! unless transaction&.finished?
-  end
-
-  it "atomically restores the original inherited rack on rollback" do
-    base_keg = add_base_formula("foo", "2.0")
-    transaction = begin_transaction!
-    stage(transaction)
-
-    transaction.publish!
-    expect(user_cellar/"foo").to be_a_directory
-    expect(user_cellar/"foo/2.0").to be_a_directory
-
-    transaction.rollback!
-
-    expect(user_cellar/"foo").to be_a_symlink
-    expect((user_cellar/"foo").realpath).to eq(base_keg.parent)
-    expect((user_cellar/"foo/2.0").realpath).to eq(base_keg)
-    expect(transaction.transaction_dir).not_to exist
-  end
-
-  it "discards staging without touching the inherited rack" do
-    base_keg = add_base_formula("foo", "1.0")
-    transaction = begin_transaction!
-    stage(transaction)
-
-    transaction.rollback!
-
-    expect(user_cellar/"foo").to be_a_symlink
-    expect((user_cellar/"foo/1.0").realpath).to eq(base_keg)
-    expect(transaction.staging_version).not_to exist
+    it "rejects the transaction without writing through the symlink", :aggregate_failures do
+      expect { described_class.begin_formula_transaction(formula, base_generation:) }
+        .to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe overlay directory component/)
+      expect(outside.children).to be_empty
+    end
   end
 
   it "does not stage over an existing local realization" do
@@ -424,7 +448,7 @@ RSpec.describe Homebrew::Overlay, :needs_linux do
     expect(described_class.begin_formula_transaction(formula, base_generation:)).to be_nil
   end
 
-  it "distinguishes real local kegs from inherited versions" do
+  it "distinguishes real local kegs from inherited versions", :aggregate_failures do
     add_base_formula("foo", "1.0")
 
     expect(described_class.local_keg_realization?("foo", "1.0")).to be(false)
@@ -433,266 +457,190 @@ RSpec.describe Homebrew::Overlay, :needs_linux do
     expect(described_class.local_keg_realization?("foo", "2.0")).to be(true)
   end
 
-  it "collapses an inherited-only version union back to the base rack" do
-    base_keg = add_base_formula("foo", "1.0")
-    (user_cellar/"foo").unlink
-    (user_cellar/"foo").mkpath
-    FileUtils.ln_s(base_keg, user_cellar/"foo/1.0")
+  context "with an inherited version in a private rack" do
+    let(:base_keg) { add_base_formula("foo", "1.0") }
 
-    expect(described_class.restore_inherited_rack!("foo")).to be(true)
-    expect(user_cellar/"foo").to be_a_symlink
-    expect((user_cellar/"foo").realpath).to eq(base_keg.parent)
+    before do
+      base_keg
+      (user_cellar/"foo").unlink
+      link_to(base_keg, user_cellar/"foo/1.0")
+    end
+
+    it "collapses an inherited-only rack back to the base rack", :aggregate_failures do
+      expect(described_class.restore_inherited_rack!("foo")).to be(true)
+      expect(user_cellar/"foo").to be_a_symlink
+      expect((user_cellar/"foo").realpath).to eq(base_keg.parent)
+    end
+
+    it "rejects installing through an inherited version symlink" do
+      (user_cellar/"foo/2.0").mkpath
+      expect { described_class.validate_local_install_target!("foo", "1.0") }
+        .to raise_error(Homebrew::Overlay::TransactionFailure, /Refusing to install through that symlink/)
+    end
   end
 
-  it "rejects installing through an inherited version symlink in a local rack" do
-    base_keg = add_base_formula("foo", "1.0")
-    (user_cellar/"foo").unlink
-    (user_cellar/"foo/2.0").mkpath
-    FileUtils.ln_s(base_keg, user_cellar/"foo/1.0")
+  context "with a new local keg replacing an inherited rack" do
+    let(:base_keg) { add_base_formula("foo", "1.0") }
 
-    expect do
-      described_class.validate_local_install_target!("foo", "1.0")
-    end.to raise_error(Homebrew::Overlay::TransactionFailure, /Refusing to install through that symlink/)
+    def local_keg = user_cellar/"foo/2.0"
+
+    before do
+      base_keg
+      (user_cellar/"foo").unlink
+      local_keg.mkpath
+      (local_keg/"payload").write("local\n")
+    end
+
+    it "discards only the local keg and restores the inherited view", :aggregate_failures do
+      expect(described_class).to receive(:sync!)
+      expect(described_class.discard_local_keg!("foo", "2.0")).to be(true)
+      expect(local_keg).not_to exist
+      expect(base_keg).to exist
+    end
   end
 
-  it "discards only a newly created local keg and restores the inherited view" do
+  it "never discards an inherited keg", :aggregate_failures do
     base_keg = add_base_formula("foo", "1.0")
-    (user_cellar/"foo").unlink
-    local_keg = user_cellar/"foo/2.0"
-    local_keg.mkpath
-    (local_keg/"payload").write("local
-")
-
-    expect(described_class).to receive(:sync!)
-    expect(described_class.discard_local_keg!("foo", "2.0")).to be(true)
-    expect(local_keg).not_to exist
-    expect(base_keg).to exist
-  end
-
-  it "never discards an inherited keg" do
-    base_keg = add_base_formula("foo", "1.0")
-
     expect(described_class.discard_local_keg!("foo", "1.0")).to be(false)
     expect(base_keg).to exist
   end
 
-  it "records and detects administrator base-generation drift for local kegs" do
-    local_keg = user_cellar/"foo/2.0"
-    local_keg.mkpath
-    allow(described_class).to receive(:current_base_generation).and_return(base_generation)
+  context "with a local keg" do
+    let(:local_keg) { user_cellar/"foo/2.0" }
 
-    described_class.record_base_generation!(local_keg, base_generation)
-    expect(described_class.base_generation_drift).to be_empty
+    def marker = local_keg/Homebrew::Overlay::BASE_GENERATION_MARKER
 
-    allow(described_class).to receive(:current_base_generation).and_return("b" * 64)
-    expect(described_class.base_generation_drift).to eq([local_keg])
-  end
-
-  it "treats a base-generation marker replaced after opening as drift" do
-    local_keg = user_cellar/"foo/2.0"
-    local_keg.mkpath
-    allow(described_class).to receive(:current_base_generation).and_return(base_generation)
-    described_class.record_base_generation!(local_keg, base_generation)
-    marker = local_keg/Homebrew::Overlay::BASE_GENERATION_MARKER
-    opened_marker = root/"opened-base-generation-marker"
-    replacement = root/"replacement-base-generation-marker"
-    replacement.write("#{base_generation}\n")
-    replacement.chmod 0600
-    flags = File::RDONLY | File::NOFOLLOW
-
-    allow(File).to receive(:open).and_call_original
-    expect(File).to receive(:open).with(marker, flags).and_wrap_original do |original, *arguments|
-      file = original.call(*arguments)
-      marker.rename(opened_marker)
-      replacement.rename(marker)
-      file
+    before do
+      local_keg.mkpath
+      allow(described_class).to receive(:current_base_generation).and_return(base_generation)
     end
 
-    expect(described_class.base_generation_drift).to eq([local_keg])
-  ensure
-    marker&.unlink if marker&.exist? || marker&.symlink?
-    opened_marker&.rename(marker) if opened_marker&.exist?
-  end
-
-  it "rejects unsafe administrator base-generation markers" do
-    local_keg = user_cellar/"foo/2.0"
-    local_keg.mkpath
-    FileUtils.ln_s(root/"outside", local_keg/Homebrew::Overlay::BASE_GENERATION_MARKER)
-
-    expect do
+    it "records and detects administrator base-generation drift", :aggregate_failures do
       described_class.record_base_generation!(local_keg, base_generation)
-    end.to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe administrator base-generation marker/)
+      expect(described_class.base_generation_drift).to be_empty
+      allow(described_class).to receive(:current_base_generation).and_return("b" * 64)
+      expect(described_class.base_generation_drift).to eq([local_keg])
+    end
+
+    it "treats a marker replaced after opening as drift" do
+      described_class.record_base_generation!(local_keg, base_generation)
+      with_replaced_file(marker) { expect(described_class.base_generation_drift).to eq([local_keg]) }
+    end
+
+    it "rejects unsafe administrator base-generation markers" do
+      FileUtils.ln_s(root/"outside", marker)
+      expect { described_class.record_base_generation!(local_keg, base_generation) }
+        .to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe administrator base-generation marker/)
+    end
   end
 
   it "maps base-store kegs into the active prefix Cellar" do
     base_keg = add_base_formula("foo", "1.0")
-
     expect(described_class.logical_keg_path(base_keg.realpath)).to eq(user_cellar/"foo/1.0")
   end
 
-  it "reads only relative NUL-delimited managed link state" do
-    target = (base_prefix/"opt/foo").to_s
-    link = prefix/"opt/foo"
-    link.dirname.mkpath
-    FileUtils.ln_s(target, link)
-
-    state_file = prefix/"var/homebrew/overlay/view.state"
-    state_file.dirname.mkpath
-    state_file.binwrite("opt/foo\0#{target}\0")
-    state_file.chmod 0600
-
+  it "reads relative NUL-delimited managed link state", :aggregate_failures do
+    link = managed_link("opt/foo")
     expect(described_class.remove_inherited_prefix_link!(link)).to be(true)
     expect(link).not_to be_a_symlink
   end
 
   it "recognizes an exact inherited binary link" do
-    target = base_prefix/"bin/foo"
-    link = prefix/"bin/foo"
-    target.parent.mkpath
-    target.write("base\n")
-    link.parent.mkpath
-    FileUtils.ln_s(target, link)
-    state_file = prefix/"var/homebrew/overlay/view.state"
-    state_file.binwrite("bin/foo\0#{target}\0")
-    state_file.chmod 0600
-
-    expect(described_class.remove_inherited_prefix_link!(link)).to be(true)
+    (base_prefix/"bin").mkpath
+    (base_prefix/"bin/foo").write("base\n")
+    expect(described_class.remove_inherited_prefix_link!(managed_link("bin/foo"))).to be(true)
   end
 
   it "recognizes an exact inherited cask link" do
-    target = base_prefix/"Caskroom/demo"
-    link = prefix/"Caskroom/demo"
-    target.mkpath
-    link.parent.mkpath
-    FileUtils.ln_s(target, link)
-    state_file = prefix/"var/homebrew/overlay/view.state"
-    state_file.binwrite("Caskroom/demo\0#{target}\0")
-    state_file.chmod 0600
+    (base_prefix/"Caskroom/demo").mkpath
+    expect(described_class.remove_inherited_prefix_link!(managed_link("Caskroom/demo"))).to be(true)
+  end
 
-    expect(described_class.remove_inherited_prefix_link!(link)).to be(true)
+  def expect_invalid_link(link)
+    expect { described_class.remove_inherited_prefix_link!(link) }
+      .to raise_error(Homebrew::Overlay::TransactionFailure, /invalid overlay view state/)
+    expect(link).to be_a_symlink
   end
 
   it "rejects a state record for the user brew launcher" do
-    target = base_prefix/"bin/brew"
-    link = prefix/"bin/brew"
-    link.parent.mkpath
-    FileUtils.ln_s(target, link)
-    state_file = prefix/"var/homebrew/overlay/view.state"
-    state_file.binwrite("bin/brew\0#{target}\0")
-    state_file.chmod 0600
-
-    expect do
-      described_class.remove_inherited_prefix_link!(link)
-    end.to raise_error(Homebrew::Overlay::TransactionFailure, /invalid overlay view state/)
+    expect_invalid_link(managed_link("bin/brew"))
   end
 
-  it "rejects managed link state replaced after opening" do
-    target = (base_prefix/"opt/foo").to_s
-    link = prefix/"opt/foo"
-    link.dirname.mkpath
-    FileUtils.ln_s(target, link)
-    state_file = prefix/"var/homebrew/overlay/view.state"
-    state_file.dirname.mkpath
-    state_file.binwrite("opt/foo\0#{target}\0")
-    state_file.chmod 0600
-    opened_state = root/"opened-view-state"
-    replacement = root/"replacement-view-state"
-    replacement.binwrite("opt/foo\0#{target}\0")
-    replacement.chmod 0600
-    flags = File::RDONLY | File::NOFOLLOW
+  it "rejects managed link state replaced after opening", :aggregate_failures do
+    link = managed_link("opt/foo")
+    expect { with_replaced_file(state_file) { described_class.remove_inherited_prefix_link!(link) } }
+      .to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe overlay view state/)
+    expect(link).to be_a_symlink
+  end
 
-    allow(File).to receive(:open).and_call_original
-    expect(File).to receive(:open).with(state_file, flags).and_wrap_original do |original, *arguments|
-      file = original.call(*arguments)
-      state_file.rename(opened_state)
-      replacement.rename(state_file)
-      file
+  it "rejects non-base managed link state" do
+    link = managed_link("opt/foo")
+    write_state("opt/foo\0#{root}/outside/foo\0")
+    expect_invalid_link(link)
+  end
+
+  it "rejects duplicate managed link records" do
+    link = managed_link("opt/foo")
+    write_state(state_file.binread * 2)
+    expect_invalid_link(link)
+  end
+
+  context "with a symlinked mutation-state directory" do
+    let(:outside) { root/"outside" }
+
+    before do
+      FileUtils.rm_rf(prefix/"var")
+      outside.mkpath
+      link_to(outside, prefix/"var")
     end
 
-    expect do
-      described_class.remove_inherited_prefix_link!(link)
-    end.to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe overlay view state/)
-    expect(link).to be_a_symlink
-  ensure
-    state_file&.unlink if state_file&.exist? || state_file&.symlink?
-    opened_state&.rename(state_file) if opened_state&.exist?
+    it "leaves the external directory untouched", :aggregate_failures do
+      expect { described_class.begin_mutation! }
+        .to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe overlay directory component/)
+      expect(outside/"homebrew/locks/overlay-mutation.lock").not_to exist
+    end
   end
 
-  it "rejects malformed or non-base managed link state" do
-    link = prefix/"opt/foo"
-    link.dirname.mkpath
-    FileUtils.ln_s(base_prefix/"opt/foo", link)
-    state_file = prefix/"var/homebrew/overlay/view.state"
-    state_file.dirname.mkpath
-    state_file.binwrite("opt/foo\0#{root}/outside/foo\0")
-    state_file.chmod 0600
+  context "with a hard-linked mutation lock" do
+    let(:victim) { root/"lock-victim" }
 
-    expect do
-      described_class.remove_inherited_prefix_link!(link)
-    end.to raise_error(Homebrew::Overlay::TransactionFailure, /invalid overlay view state/)
-    expect(link).to be_a_symlink
+    before do
+      lock_path.dirname.mkpath
+      victim.write("unchanged\n")
+      victim.chmod 0600
+      FileUtils.ln(victim, lock_path)
+    end
 
-    described_class.clear_caches!
-    target = (base_prefix/"opt/foo").to_s
-    state_file.binwrite("opt/foo\0#{target}\0opt/foo\0#{target}\0")
-    expect do
-      described_class.remove_inherited_prefix_link!(link)
-    end.to raise_error(Homebrew::Overlay::TransactionFailure, /invalid overlay view state/)
-    expect(link).to be_a_symlink
+    it "rejects the lock without modifying its peer", :aggregate_failures do
+      expect { described_class.begin_mutation! }
+        .to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe overlay mutation lock/)
+      expect(victim.read).to eq("unchanged\n")
+      expect(victim.stat.mode & 0777).to eq(0600)
+    end
   end
 
-  it "rejects symlinked intermediate mutation-state directories" do
-    FileUtils.rm_rf(prefix/"var")
-    outside = root/"outside"
-    outside.mkpath
-    FileUtils.ln_s(outside, prefix/"var")
-
-    expect do
-      described_class.begin_mutation!
-    end.to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe overlay directory component/)
-    expect(outside/"homebrew/locks/overlay-mutation.lock").not_to exist
-  end
-
-  it "rejects a hard-linked mutation lock without modifying its peer" do
-    lock_path = prefix/"var/homebrew/locks/overlay-mutation.lock"
-    lock_path.dirname.mkpath
-    victim = root/"lock-victim"
-    victim.write("unchanged\n")
-    victim.chmod 0600
-    FileUtils.ln(victim, lock_path)
-
-    expect do
-      described_class.begin_mutation!
-    end.to raise_error(Homebrew::Overlay::TransactionFailure, /unsafe overlay mutation lock/)
-    expect(victim.read).to eq("unchanged\n")
-    expect(victim.stat.mode & 0777).to eq(0600)
-  end
-
-  it "marks the prefix dirty before advancing its generation" do
+  def expect_generation_command(action, finalize: false)
     script = HOMEBREW_LIBRARY_PATH/"utils/overlay.sh"
     descriptor = Homebrew::Overlay::MUTATION_LOCK_DESCRIPTOR
-
-    expect(described_class).to receive(:run_overlay_command!).ordered do |environment, command, path,
-                                                                         action, argument, file_descriptors:|
-      expect(environment).to include("HOMEBREW_OVERLAY_MUTATION_LOCK_FD" => descriptor.to_s)
-      expect([command, path, action, argument]).to eq(["/bin/bash", script, "--mark-generation-dirty", prefix.to_s])
+    expected = { "HOMEBREW_OVERLAY_MUTATION_LOCK_FD" => descriptor.to_s }
+    expected["HOMEBREW_OVERLAY_FINALIZE_MUTATION"] = "1" if finalize
+    expect(described_class).to receive(:run_overlay_command!).ordered do |env, *args, file_descriptors:|
+      expect(env).to include(expected)
+      expect(args).to eq(["/bin/bash", script, action, prefix.to_s])
       expect(file_descriptors.fetch(descriptor)).to be_a(File)
     end
-    expect(described_class).to receive(:run_overlay_command!).ordered do |environment, command, path,
-                                                                         action, argument, file_descriptors:|
-      expect(environment).to include(
-        "HOMEBREW_OVERLAY_MUTATION_LOCK_FD"  => descriptor.to_s,
-        "HOMEBREW_OVERLAY_FINALIZE_MUTATION" => "1",
-      )
-      expect([command, path, action, argument]).to eq(["/bin/bash", script, "--bump-generation", prefix.to_s])
-      expect(file_descriptors.fetch(descriptor)).to be_a(File)
-    end
+  end
 
+  def begin_locked_mutation
     described_class.begin_mutation!
     expect(described_class.mutation_active?).to be(true)
-    lock_path = prefix/"var/homebrew/locks/overlay-mutation.lock"
-    expect(system("flock", "-xn", lock_path.to_s, "-c", "true", out: File::NULL, err: File::NULL)).to be(false)
+    expect(lock_available?(lock_path)).to be(false)
+  end
 
+  it "marks the prefix dirty before advancing its generation", :aggregate_failures do
+    expect_generation_command("--mark-generation-dirty")
+    expect_generation_command("--bump-generation", finalize: true)
+    begin_locked_mutation
     described_class.bump_generation!
     expect(described_class.mutation_active?).to be(false)
   end

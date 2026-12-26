@@ -132,15 +132,10 @@ RSpec.describe Homebrew::Cmd::Bundle::CleanupSubcommand do
     end
 
     it "excludes administrator-only inherited formulae from cleanup" do
-      name = full_name = "base-only"
-      allow(Homebrew::Bundle::Brew).to receive(:formulae).and_return([{ name:, full_name: }])
-      f = formula(name) do
-        T.bind(self, T.class_of(Formula))
-        url "#{name}-1.0"
-      end
-      stub_formula_loader f, name
-      allow(Homebrew::Overlay).to receive(:inherited_only_formula?).with(f).and_return(true)
-
+      base = formula("base-only", url: "base-only-1.0")
+      stub_formula_loader base
+      allow(Homebrew::Bundle::Brew).to receive(:formulae).and_return([{ name: base.name, full_name: base.full_name }])
+      allow(Homebrew::Overlay).to receive(:inherited_only_formula?).with(base).and_return(true)
       expect(described_class.formulae_to_uninstall).to be_empty
     end
 

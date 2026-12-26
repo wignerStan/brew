@@ -26,17 +26,6 @@ RSpec.describe Homebrew::Cmd::Postinstall do
     expect(Formula["testball"].prefix/"postinstall-ran").to be_a_file
   end
 
-  it "rejects inherited formulae before running post-install code" do
-    cmd = described_class.new(["foo"])
-    formula = instance_double(Formula, prefix: HOMEBREW_CELLAR/"foo/1.0")
-    allow(cmd.args.named).to receive(:to_resolved_formulae).and_return([formula])
-    allow(Homebrew::Overlay).to receive(:inherited_keg?).with(formula.prefix).and_return(true)
-    allow(Homebrew::Overlay).to receive(:base_prefix).and_return(Pathname("/home/linuxbrew/.linuxbrew"))
-    expect(formula).not_to receive(:install_etc_var)
-
-    expect { cmd.run }.to raise_error(Homebrew::Overlay::InheritedKegError)
-  end
-
   context "with post-install steps" do
     sig { returns(Homebrew::Cmd::Postinstall) }
     subject(:cmd) { described_class.new(["foo"]) }
@@ -44,16 +33,31 @@ RSpec.describe Homebrew::Cmd::Postinstall do
     sig { returns(FormulaInstaller) }
     let(:installer) { instance_double(FormulaInstaller) }
 
-    before { allow(cmd.args.named).to receive(:to_resolved_formulae).and_return([test_formula]) }
+    before do
+      allow(cmd.args.named).to receive(:to_resolved_formulae).and_return([test_formula])
+      allow(FormulaInstaller).to receive(:new).and_return(installer)
+    end
+
+    it "rejects inherited formulae before running post-install code", :aggregate_failures do
+      allow(Homebrew::Overlay).to receive(:inherited_keg?).with(test_formula.prefix).and_return(true)
+      allow(Homebrew::Overlay).to receive(:base_prefix).and_return(HOMEBREW_PREFIX/"base")
+      expect(test_formula).not_to receive(:install_etc_var)
+      expect { cmd.run }.to raise_error(Homebrew::Overlay::InheritedKegError)
+    end
+
+    it "publishes the generation only after the install steps", :aggregate_failures do
+      expect(Homebrew::Overlay).to receive(:begin_mutation!).ordered
+      expect(test_formula).to receive(:install_etc_var).ordered
+      expect(installer).to receive(:post_install).ordered
+      expect(Homebrew::Overlay).to receive(:bump_generation!).ordered
+      cmd.run
+    end
 
     it "runs them through `FormulaInstaller`", :aggregate_failures do
       options = { debug: false, quiet: false, verbose: false }
-      expect(Homebrew::Overlay).to receive(:begin_mutation!).ordered
-      expect(test_formula).to receive(:install_etc_var).ordered
       expect(test_formula).not_to receive(:run_post_install_steps)
       expect(FormulaInstaller).to receive(:new).with(test_formula, **options).ordered.and_return(installer)
       expect(installer).to receive(:post_install).ordered
-      expect(Homebrew::Overlay).to receive(:bump_generation!).ordered
       cmd.run
     end
   end

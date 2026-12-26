@@ -105,7 +105,8 @@ test "$(wc -l <"${FAKE_CRONTAB_WRITES}")" = 1
 if command -v zsh >/dev/null
 then
   zsh_user="${work}/zsh-user"
-  mkdir -p "${zsh_user}/var/homebrew/overlay"
+  mkdir -p "${zsh_user}/bin" "${zsh_user}/var/homebrew/overlay"
+  ln -s "${base}/bin/brew" "${zsh_user}/bin/brew"
   export FAKE_CRONTAB_FILE="${work}/zsh-schedule"
   export FAKE_CRONTAB_WRITES="${work}/zsh-writes"
   printf '4 * * * * echo unrelated\n' >"${FAKE_CRONTAB_FILE}"

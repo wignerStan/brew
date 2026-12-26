@@ -203,45 +203,28 @@ RSpec.describe Homebrew::Uninstall do
   end
 
   describe "::uninstall_kegs with a native overlay" do
-    let(:local_keg_path) { dependency.rack/"2" }
-    let(:inherited_keg_path) { HOMEBREW_PREFIX/"base/Cellar/dependency/1" }
-    let(:local_keg) { instance_double(Keg, to_path: local_keg_path) }
-    let(:inherited_keg) { instance_double(Keg, to_path: inherited_keg_path) }
+    let(:inherited_keg) { instance_double(Keg, to_path: HOMEBREW_PREFIX/"base/Cellar/dependency/1") }
 
     before do
       allow(Homebrew::Overlay).to receive_messages(active?: true, base_prefix: HOMEBREW_PREFIX/"base")
-      allow(Homebrew::Overlay).to receive(:inherited_keg?) do |path|
-        Pathname(path) == inherited_keg.to_path
-      end
+      allow(Homebrew::Overlay).to receive(:inherited_keg?) { |path| Pathname(path) == inherited_keg.to_path }
       allow(described_class).to receive(:handle_unsatisfied_dependents)
       allow(described_class).to receive(:rm_pin)
     end
 
-    it "removes only private kegs from a mixed rack with --force" do
-      expect(local_keg).to receive(:unlink)
-      expect(local_keg).to receive(:uninstall)
-      expect(inherited_keg).not_to receive(:unlink)
-      expect(inherited_keg).not_to receive(:uninstall)
-
-      described_class.uninstall_kegs(
-        { dependency.rack => [local_keg, inherited_keg] },
-        force:               true,
-        ignore_dependencies: true,
-      )
+    def force_uninstall(*kegs)
+      described_class.uninstall_kegs({ dependency.rack => kegs }, force: true, ignore_dependencies: true)
     end
 
-    it "rejects an inherited-only rack with --force" do
-      expect(inherited_keg).not_to receive(:unlink)
-      expect(inherited_keg).not_to receive(:uninstall)
+    it "removes only private kegs from a mixed rack with --force", :aggregate_failures do
+      local_keg = Keg.new(dependency.latest_installed_prefix)
+      expect(local_keg).to receive(:unlink).with(dry_run: false)
+      expect(local_keg).to receive(:uninstall).with(dry_run: false)
+      expect(force_uninstall(local_keg, inherited_keg)).to eq([local_keg])
+    end
 
-      expect do
-        described_class.uninstall_kegs(
-          { dependency.rack => [inherited_keg] },
-          force:               true,
-          ignore_dependencies: true,
-        )
-      end.to output(/cannot be modified from the user prefix/).to_stderr
-
+    it "rejects an inherited-only rack with --force", :aggregate_failures do
+      expect { force_uninstall(inherited_keg) }.to output(/cannot be modified from the user prefix/).to_stderr
       expect(Homebrew).to have_failed
     end
   end

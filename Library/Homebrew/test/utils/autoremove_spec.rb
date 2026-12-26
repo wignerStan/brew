@@ -170,24 +170,12 @@ RSpec.describe Utils::Autoremove do
       allow(tab_from_keg).to receive(:poured_from_bottle).and_return(true)
     end
 
-    it "uses an explicitly selected local keg instead of an inherited fallback" do
-      local_tab = instance_double(
-        Tab,
-        installed_on_request:          false,
-        installed_on_request_present?: true,
-        poured_from_bottle:            true,
-        runtime_dependencies:          nil,
-      )
-      local_keg = instance_double(Keg, tab: local_tab)
+    it "uses an explicitly selected local keg instead of an inherited fallback", :aggregate_failures do
+      allow(tab_from_keg).to receive_messages(installed_on_request: false, installed_on_request_present?: true)
+      selected = { first_formula_dep.full_name => instance_double(Keg, tab: tab_from_keg) }
       expect(first_formula_dep).not_to receive(:any_installed_keg)
-
-      expect(
-        described_class.removable_formulae(
-          [first_formula_dep],
-          [],
-          kegs_by_full_name: { first_formula_dep.full_name => local_keg },
-        ),
-      ).to eq([first_formula_dep])
+      expect(described_class.removable_formulae([first_formula_dep], [], kegs_by_full_name: selected))
+        .to eq([first_formula_dep])
     end
 
     specify "installed on request" do

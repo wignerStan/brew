@@ -150,16 +150,12 @@ RSpec.describe FormulaInstaller do
   end
 
   describe "#install" do
-    it "finalizes an owned overlay mutation when no local keg was created" do
-      formula = formula "overlay-no-keg-failure" do
-        T.bind(self, T.class_of(Formula))
-        url "foo-1.0"
-      end
-      installer = described_class.new(formula)
-      generation = "a" * 64
-      mutation_active = false
-      base_lease = instance_double(File)
+    let(:test_formula) { formula("overlay-no-keg-failure", url: "foo-1.0") }
+    let(:installer) { described_class.new(test_formula) }
+    let(:mutation) { { active: false } }
 
+    before do
+      lease = instance_double(File)
       allow(installer).to receive_messages(
         check_conflicts: nil,
         ignore_deps?:    true,
@@ -171,76 +167,64 @@ RSpec.describe FormulaInstaller do
       allow(Homebrew::EnvConfig).to receive(:overlay?).and_return(true)
       allow(Homebrew::Overlay).to receive_messages(
         active?:                        true,
-        acquire_base_mutation_lease:    base_lease,
+        acquire_base_mutation_lease:    lease,
         begin_formula_transaction:      nil,
-        current_base_generation:        generation,
+        current_base_generation:        "a" * 64,
         local_keg_realization?:         false,
         validate_local_install_target!: nil,
       )
-      allow(Homebrew::Overlay).to receive(:mutation_active?) { mutation_active }
-      allow(Homebrew::Overlay).to receive(:release_base_mutation_lease).with(base_lease)
-      allow(formula).to receive(:deprecated_flags).and_raise("failed before creating a keg")
+      allow(Homebrew::Overlay).to receive(:mutation_active?) { mutation.fetch(:active) }
+      allow(Homebrew::Overlay).to receive(:release_base_mutation_lease).with(lease)
+      allow(test_formula).to receive(:deprecated_flags).and_raise("failed before creating a keg")
+    end
 
-      expect(Homebrew::Overlay).to receive(:begin_mutation!).ordered do
-        mutation_active = true
-      end
+    it "finalizes an owned mutation when no local keg was created", :aggregate_failures do
+      expect(Homebrew::Overlay).to receive(:begin_mutation!).ordered { mutation[:active] = true }
       expect(Homebrew::Overlay).to receive(:discard_local_keg!).ordered.and_return(false)
-      expect(Homebrew::Overlay).to receive(:sync!).with(mutation: true).ordered do
-        mutation_active = false
-      end
-
+      expect(Homebrew::Overlay).to receive(:sync!).with(mutation: true).ordered { mutation[:active] = false }
       expect { installer.install }.to raise_error("failed before creating a keg")
-      expect(mutation_active).to be(false)
+      expect(mutation.fetch(:active)).to be(false)
     end
   end
 
   describe "#finish" do
-    it "aborts and closes the overlay session when publication validation fails" do
-      formula = formula "overlay-generation-race" do
-        T.bind(self, T.class_of(Formula))
-        url "foo-1.0"
+    context "with an overlay session" do
+      let(:session) { instance_double(Homebrew::Overlay::InstallSession) }
+      let(:test_formula) { formula("overlay-commit-boundary", url: "foo-1.0") }
+      let(:installer) { described_class.new(test_formula) }
+      let(:keg) { instance_double(Keg) }
+
+      before do
+        allow(Homebrew::Overlay::InstallSession).to receive(:new).and_return(session)
+        allow(installer).to receive_messages(only_deps?: false, unlock: nil, verbose?: false)
+        allow(Keg).to receive(:new).with(test_formula.prefix).and_return(keg)
       end
-      error = Homebrew::Overlay::BaseGenerationChangedError.new("a" * 64, "b" * 64)
-      session = instance_double(Homebrew::Overlay::InstallSession)
 
-      allow(Homebrew::Overlay::InstallSession).to receive(:new).and_return(session)
-      installer = described_class.new(formula)
-      allow(installer).to receive_messages(only_deps?: false, unlock: nil, verbose?: false)
-
-      expect(session).to receive(:publish!).ordered.and_raise(error)
-      expect(session).to receive(:abort!).ordered
-      expect(session).to receive(:close!).ordered
-
-      expect { installer.finish }.to raise_error(error)
-    end
-
-    it "commits an overlay replacement before native link side effects" do
-      formula = formula "overlay-commit-boundary" do
-        T.bind(self, T.class_of(Formula))
-        url "foo-1.0"
+      def expect_abort_and_close
+        expect(session).to receive(:abort!).ordered
+        expect(session).to receive(:close!).ordered
       end
-      keg = instance_double(Keg)
-      session = instance_double(Homebrew::Overlay::InstallSession)
 
-      allow(Homebrew::Overlay::InstallSession).to receive(:new).and_return(session)
-      installer = described_class.new(formula)
-      allow(Keg).to receive(:new).with(formula.prefix).and_return(keg)
-      allow(installer).to receive_messages(
-        fix_dynamic_linkage: nil,
-        only_deps?:          false,
-        unlock:              nil,
-        verbose?:            false,
-      )
+      it "aborts and closes the session when publication validation fails", :aggregate_failures do
+        error = Homebrew::Overlay::BaseGenerationChangedError.new("a" * 64, "b" * 64)
+        expect(session).to receive(:publish!).ordered.and_raise(error)
+        expect_abort_and_close
+        expect { installer.finish }.to raise_error(error)
+      end
 
-      expect(session).to receive(:publish!).ordered
-      expect(session).to receive(:managed?).ordered.and_return(true)
-      expect(installer).to receive(:fix_dynamic_linkage).with(keg).ordered
-      expect(session).to receive(:commit!).with(keg).ordered
-      expect(installer).to receive(:link).with(keg).ordered.and_raise("link failed")
-      expect(session).to receive(:abort!).ordered
-      expect(session).to receive(:close!).ordered
+      it "commits a replacement before native link side effects", :aggregate_failures do
+        expect_publication_and_commit
+        expect(installer).to receive(:link).with(keg).ordered.and_raise("link failed")
+        expect_abort_and_close
+        expect { installer.finish }.to raise_error("link failed")
+      end
 
-      expect { installer.finish }.to raise_error("link failed")
+      def expect_publication_and_commit
+        expect(session).to receive(:publish!).ordered
+        expect(session).to receive(:managed?).ordered.and_return(true)
+        expect(installer).to receive(:fix_dynamic_linkage).with(keg).ordered
+        expect(session).to receive(:commit!).with(keg).ordered
+      end
     end
 
     context "with structured post-install steps" do

@@ -446,21 +446,22 @@ RSpec.describe Homebrew::Cleanup do
       end
 
       before do
-        allow(removable_formula).to receive_messages(installed_kegs: [inherited_keg, local_keg], pinned?: false)
+        allow(removable_formula).to receive_messages(installed_kegs: [inherited_keg, local_keg], pinned?: false,
+                                                     possible_names: ["libthai"], any_installed_keg: inherited_keg)
+        allow(local_keg).to receive(:tab).and_return(instance_double(Tab, poured_from_bottle: true))
         allow(Homebrew::Overlay).to receive(:active?).and_return(true)
         allow(Homebrew::Overlay).to receive(:inherited_keg?) do |path|
           Pathname(path) == inherited_keg.to_path
         end
-        allow(Utils::Autoremove).to receive(:removable_formulae).and_return([removable_formula])
+        allow(Utils::Autoremove).to receive(:removable_formulae)
+          .with([removable_formula], [], kegs_by_full_name: { "libthai" => local_keg })
+          .and_return([removable_formula])
         allow(InstalledDependents).to receive(:find_some_installed_dependents)
           .with([local_keg], casks: [], formulae: [removable_formula])
           .and_return(nil)
       end
 
-      it "autoremoves only private kegs" do
-        expect(Utils::Autoremove).to receive(:removable_formulae)
-          .with([removable_formula], [], kegs_by_full_name: { "libthai" => local_keg })
-          .and_return([removable_formula])
+      it "autoremoves only private kegs", :aggregate_failures do
         expect(Homebrew::Uninstall).to receive(:uninstall_kegs)
           .with({ rack => [local_keg] }, force: true)
 
