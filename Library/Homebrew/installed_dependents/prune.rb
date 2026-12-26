@@ -6,11 +6,14 @@ module InstalledDependents
 
   # Filters out the dependencies of everything that stays installed, including
   # earlier removal candidates.
-  sig { params(removable: T::Array[Formula], installed: T::Array[Formula]).returns(T::Array[Formula]) }
-  def formulae_safe_to_remove(removable, installed)
+  sig {
+    params(removable: T::Array[Formula], installed: T::Array[Formula], kegs_by_full_name: T::Hash[String, Keg])
+      .returns(T::Array[Formula])
+  }
+  def formulae_safe_to_remove(removable, installed, kegs_by_full_name: {})
     # Each pass keeps at least one more formula or is the last one.
     removable.length.times do
-      names_to_keep = names_of_dependencies_to_keep(installed - removable, installed)
+      names_to_keep = names_of_dependencies_to_keep(installed - removable, installed, kegs_by_full_name:)
       still_removable = removable.reject { |f| names_to_keep.intersect?(f.possible_names) }
       break if still_removable.length == removable.length
 
@@ -88,6 +91,8 @@ module InstalledDependents
       declared = declared_names.values_at(dependent.name, *tab_names).flatten
       declared_somewhere.merge(tab_names & declared)
       undeclared = tab_names - declared
+      next if Homebrew::Overlay.inherited_keg?(keg.to_path)
+
       [dependent, keg, tab_dependencies, undeclared] if undeclared.any?
     end
     return if candidates.empty?
@@ -102,8 +107,6 @@ module InstalledDependents
     # Share the linkage cache across kegs that need checking.
     CacheStoreDatabase.use(:linkage) do
       candidates.each do |dependent, keg, tab_dependencies, undeclared|
-        next if Homebrew::Overlay.inherited_keg?(keg.to_path)
-
         stale_names = undeclared.reject { |name| declared_somewhere.include?(name) }
                                 .select { |name| (HOMEBREW_PREFIX/"opt"/name).directory? }
         next if stale_names.empty? || keg.version != dependent.pkg_version

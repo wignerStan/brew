@@ -13,6 +13,7 @@ source_files=(
   "${repo}/Library/Homebrew/cleanup.rb"
   "${repo}/Library/Homebrew/utils/autoremove.rb"
   "${repo}/Library/Homebrew/keg.rb"
+  "${repo}/Library/Homebrew/overlay/removal.rb"
 )
 python3 - "${source_files[@]}" <"${BASH_SOURCE[0]%_test.sh}_validator.py"
 

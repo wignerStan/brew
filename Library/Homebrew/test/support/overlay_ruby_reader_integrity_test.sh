@@ -55,7 +55,7 @@ assert reader.count("path.lstat") >= 2
 assert reader.count("file.stat") >= 2
 
 marker_start = source.index("      def marker_owned?")
-marker_end = source.index("\n      sig { returns(T::Boolean) }", marker_start)
+marker_end = source.index("\n      end", marker_start)
 marker = source[marker_start:marker_end]
 assert "Overlay.read_owned_file" in marker
 assert ".binread" not in marker

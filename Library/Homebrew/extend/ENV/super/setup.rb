@@ -1,8 +1,6 @@
 # typed: strict
 # frozen_string_literal: true
 
-require "overlay"
-
 module Superenv
   sig { void }
   def reset
@@ -43,11 +41,10 @@ module Superenv
       nil
     end
     self["PATH"] = path.existing&.to_s
-    overlay_base = Homebrew::Overlay.base_prefix if Homebrew::Overlay.active?
     self["PKG_CONFIG_PATH"] = PATH.new(
       deps.map { |d| d.opt_lib/"pkgconfig" },
       deps.map { |d| d.opt_share/"pkgconfig" },
-      overlay_base ? [overlay_base/"lib/pkgconfig", overlay_base/"share/pkgconfig"] : [],
+      overlay_paths("lib/pkgconfig", "share/pkgconfig"),
     ).existing&.to_s
     self["PKG_CONFIG_LIBDIR"] = (determine_pkg_config_libdir || "").to_s
     self["HOMEBREW_CCCFG"] = determine_cccfg
@@ -69,7 +66,7 @@ module Superenv
       Superenv.bin&.parent,
       keg_only_deps.map(&:opt_prefix),
       HOMEBREW_PREFIX.to_s,
-      overlay_base || [],
+      overlay_paths,
     ).existing&.to_s
     self["CMAKE_FRAMEWORK_PATH"] = PATH.new(
       deps.map(&:opt_frameworks),
@@ -80,18 +77,13 @@ module Superenv
     self["ACLOCAL_PATH"] = PATH.new(
       keg_only_deps.map { |d| d.opt_share/"aclocal" },
       HOMEBREW_PREFIX/"share/aclocal",
-      overlay_base ? overlay_base/"share/aclocal" : [],
+      overlay_paths("share/aclocal"),
     ).existing&.to_s
     self["M4"] = "#{HOMEBREW_PREFIX}/opt/m4/bin/m4" if deps.any? { |d| d.name == "libtool" }
-    self["HOMEBREW_ISYSTEM_PATHS"] = PATH.new(
-      HOMEBREW_PREFIX/"include",
-      overlay_base ? overlay_base/"include" : [],
-      homebrew_extra_isystem_paths,
-    ).existing&.to_s
-    self["HOMEBREW_INCLUDE_PATHS"] = PATH.new(
-      keg_only_deps.map(&:opt_include),
-      overlay_base ? overlay_base/"include" : [],
-    ).existing&.to_s
+    includes = overlay_paths("include")
+    isystem = PATH.new(HOMEBREW_PREFIX/"include", includes, homebrew_extra_isystem_paths)
+    self["HOMEBREW_ISYSTEM_PATHS"] = isystem.existing&.to_s
+    self["HOMEBREW_INCLUDE_PATHS"] = PATH.new(keg_only_deps.map(&:opt_include), includes).existing&.to_s
     library_paths = []
     if compiler.match?(GNU_GCC_REGEXP)
       # Add path to GCC runtime libs for version being used to compile,
@@ -109,7 +101,7 @@ module Superenv
     library_paths += keg_only_deps.reject { |dep| dep.name.match?(/^llvm(@\d+)?$/) }
                                   .map(&:opt_lib)
     library_paths << (HOMEBREW_PREFIX/"lib")
-    library_paths << (overlay_base/"lib") if overlay_base
+    library_paths += overlay_paths("lib")
     library_paths += homebrew_extra_library_paths
     self["HOMEBREW_LIBRARY_PATHS"] = PATH.new(library_paths).existing&.to_s
     self["HOMEBREW_DEPENDENCIES"] = deps.map(&:name).join(",")

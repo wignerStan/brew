@@ -9,3 +9,4 @@
 require "overlay/core"
 require "overlay/install_session"
 require "overlay/reinstall_session"
+require "overlay/removal"

@@ -3,6 +3,7 @@
 
 require "extend/ENV/shared"
 require "development_tools"
+require "overlay"
 require "utils/output"
 require "extend/ENV/super/flags"
 require "extend/ENV/super/setup"
@@ -93,6 +94,16 @@ module Superenv
         .sort_by(&:version)
         .reverse
         .map { |d| d.opt_libexec/"bin" }
+  end
+
+  sig { params(paths: String).returns(T::Array[Pathname]) }
+  def overlay_paths(*paths)
+    return [] unless Homebrew::Overlay.active?
+
+    base = Homebrew::Overlay.base_prefix
+    return [base] if paths.empty?
+
+    paths.map { |relative| base/relative }
   end
 
   sig { returns(T::Array[Pathname]) }

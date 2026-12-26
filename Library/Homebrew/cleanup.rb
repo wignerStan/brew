@@ -1076,7 +1076,7 @@ module Homebrew
             raise("overlay autoremove received an empty local keg set")
         end
         removable_formulae = Utils::Autoremove.removable_formulae(
-          formulae, casks, kegs_by_full_name: preferred_local_kegs,
+          formulae, casks, kegs_by_full_name: preferred_local_kegs
         )
         removable_formulae.select! { |formula| local_kegs_by_full_name.key?(formula.full_name) }
         candidate_kegs = removable_formulae.flat_map { |formula| local_kegs_by_full_name.fetch(formula.full_name) }
@@ -1089,14 +1089,18 @@ module Homebrew
                                                                               casks:    removed_casks,
                                                                               formulae: installed_formulae))
         if Homebrew::Overlay.active?
-          required_names = required_kegs.map(&:name).to_set
+          required_names = required_kegs.to_set(&:name)
           removable_formulae.reject! { |formula| required_names.include?(formula.name) }
         else
           removable_formulae.reject! { |formula| required_kegs.include?(formula.any_installed_keg) }
         end
       end
       # Uninstalling skips pinned formulae, so they stay and keep their dependencies.
-      InstalledDependents.formulae_safe_to_remove(removable_formulae.reject(&:pinned?), installed_formulae)
+      InstalledDependents.formulae_safe_to_remove(
+        removable_formulae.reject(&:pinned?),
+        installed_formulae,
+        kegs_by_full_name: preferred_local_kegs || {},
+      )
     end
 
     sig {

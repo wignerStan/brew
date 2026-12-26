@@ -26,20 +26,9 @@ module Homebrew
           verbose: T::Boolean, git: T::Boolean
         ).returns(InstallationContext)
       }
-      def build_install_context(
-        formula,
-        flags:,
-        force_bottle: false,
-        build_from_source_formulae: [],
-        interactive: false,
-        keep_tmp: false,
-        debug_symbols: false,
-        force: false,
-        debug: false,
-        quiet: false,
-        verbose: false,
-        git: false
-      )
+      def build_install_context(formula, flags:, force_bottle: false, build_from_source_formulae: [],
+                                interactive: false, keep_tmp: false, debug_symbols: false, force: false, debug: false,
+                                quiet: false, verbose: false, git: false)
         if formula.opt_prefix.directory?
           keg = Keg.new(Utils::Path.resolved_path(formula.opt_prefix))
           tab = keg.tab

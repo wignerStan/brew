@@ -33,7 +33,7 @@ for fragment in installer_required:
         raise SystemExit(f"missing FormulaInstaller commit-boundary guard: {fragment}")
 
 session_required = [
-    "return if package_committed?",
+    "return if @local_keg_committed || @transaction&.finished?",
     "return if @base_generation.nil?",
     "return unless Homebrew.failed?",
     "uncommitted package state was discarded",

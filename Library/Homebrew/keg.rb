@@ -129,13 +129,11 @@ class Keg
     real_cellar = HOMEBREW_CELLAR.realpath
     if (path = original_path.realpath)
       until path.root?
-        if Homebrew::Overlay.active?
-          logical_path = Homebrew::Overlay.logical_keg_path(path)
-          if logical_path != path
-            return Keg.new(logical_path) if Homebrew::Overlay.active_prefix_path?(original_path)
+        logical_path = Homebrew::Overlay.logical_keg_path(path)
+        if logical_path != path
+          return Keg.new(logical_path) if Homebrew::Overlay.active_prefix_path?(original_path)
 
-            return Keg.new(path)
-          end
+          return Keg.new(path)
         end
         return Keg.new(HOMEBREW_CELLAR/path.relative_path_from(real_cellar)) if path.parent.parent == real_cellar
 

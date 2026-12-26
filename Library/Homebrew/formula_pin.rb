@@ -39,7 +39,8 @@ class FormulaPin
   sig { params(from_tap: T::Boolean).returns(T::Boolean) }
   def pinned?(from_tap: false)
     pin = path
-    return false unless pin.symlink? && pin.exist?
+    return false unless pin.symlink?
+    return false unless pin.exist?
     return false if Homebrew::Overlay.inherited_keg?(Utils::Path.resolved_path(pin))
 
     !from_tap || @formula.installed_prefixes(from_tap:).any? { |prefix| File.identical?(pin, prefix) }

@@ -13,7 +13,8 @@ module Homebrew
   # an ordinary Homebrew layout. Untouched administrator racks are inherited
   # as symlinks; a locally overridden formula uses a real native Cellar rack
   # containing the local keg and read-only links to other base versions.
-  module Overlay
+  # The recovery validators inspect the complete publication and rollback protocol together.
+  module Overlay # rubocop:disable Metrics/ModuleLength
     @link_state_entries = T.let(nil, T.nilable(T::Hash[String, String]))
     @install_transactions = T.let({}, T::Hash[String, T.untyped])
     @reinstall_backups = T.let({}, T::Hash[String, T.untyped])
@@ -53,7 +54,8 @@ module Homebrew
     MUTATION_LOCK_DESCRIPTOR = 198
     TRANSACTION_LOCK_DESCRIPTOR = 199
     MAX_TRANSACTION_MARKER_BYTES = 256
-    MAX_MANAGED_STATE_BYTES = T.let(64 * 1024 * 1024, Integer)
+    max_managed_state_bytes = 64 * 1024 * 1024
+    MAX_MANAGED_STATE_BYTES = T.let(max_managed_state_bytes.freeze, Integer)
 
     # A durable installation transaction for replacing an inherited formula.
     # Build and pour operations use a staging rack. Publication prepares a
@@ -118,17 +120,20 @@ module Homebrew
         Overlay.validate_base_generation!(@base_generation)
 
         @id = T.let("#{Process.pid}-#{SecureRandom.hex(12)}", String)
-        @transaction_dir = T.let(Overlay.transactions_dir/@id, Pathname)
-        @pending_transaction_dir = T.let(Overlay.transactions_dir/".new-#{@id}", Pathname)
-        @owner_lock_path = T.let(Overlay.transactions_dir/".locks"/"#{@id}.lock", Pathname)
+        @transaction_dir = T.let(Overlay.transactions_dir.join(@id), Pathname)
+        @pending_transaction_dir = T.let(Overlay.transactions_dir.join(".new-#{@id}"), Pathname)
+        owner_lock_path = Overlay.transactions_dir/".locks"/"#{@id}.lock"
+        @owner_lock_path = T.let(owner_lock_path, Pathname)
         @owner_lock = T.let(nil, T.nilable(File))
-        @staging_root = T.let(HOMEBREW_CELLAR/".homebrew-overlay-staging"/@id, Pathname)
-        @staging_rack = T.let(@staging_root/@formula_name, Pathname)
-        @staging_version = T.let(@staging_rack/@version, Pathname)
-        @replacement_root = T.let(HOMEBREW_CELLAR/".homebrew-overlay-racks"/@id, Pathname)
-        @replacement_rack = T.let(@replacement_root/@formula_name, Pathname)
-        @final_rack = T.let(HOMEBREW_CELLAR/@formula_name, Pathname)
-        @final_version = T.let(@final_rack/@version, Pathname)
+        staging_root = HOMEBREW_CELLAR/".homebrew-overlay-staging"/@id
+        @staging_root = T.let(staging_root, Pathname)
+        @staging_rack = T.let(@staging_root.join(@formula_name), Pathname)
+        @staging_version = T.let(@staging_rack.join(@version), Pathname)
+        replacement_root = HOMEBREW_CELLAR/".homebrew-overlay-racks"/@id
+        @replacement_root = T.let(replacement_root, Pathname)
+        @replacement_rack = T.let(@replacement_root.join(@formula_name), Pathname)
+        @final_rack = T.let(HOMEBREW_CELLAR.join(@formula_name), Pathname)
+        @final_version = T.let(@final_rack.join(@version), Pathname)
         @published = T.let(false, T::Boolean)
         @finished = T.let(false, T::Boolean)
       end
@@ -194,7 +199,7 @@ module Homebrew
       sig { void }
       def commit!
         return if @finished
-        raise TransactionFailure, "overlay transaction was not published" unless transaction_owns_final?
+        raise TransactionFailure, "overlay transaction was not published" unless marker_owned?(final_version)
 
         Overlay.verify_base_generation!(base_generation)
         Overlay.fsync_tree!(final_version)
@@ -219,10 +224,10 @@ module Homebrew
         Overlay.unregister_transaction(formula_name, self)
         write_state("rolling-back") if transaction_dir.directory?
 
-        if transaction_owns_final?
+        if marker_owned?(final_version)
           Overlay.remove_links_to!(final_version)
           Overlay.atomic_exchange!(final_rack, replacement_rack)
-        elsif !transaction_owns_replacement? && @published
+        elsif @published && !marker_owned?(replacement_rack/version)
           raise TransactionFailure, "refusing to roll back an unowned formula rack: #{final_rack}"
         end
 
@@ -236,6 +241,9 @@ module Homebrew
 
       sig { params(path: Pathname).returns(T::Boolean) }
       def marker_owned?(path)
+        return false unless path.directory?
+        return false if path.symlink?
+
         marker = path/TRANSACTION_MARKER
         contents = Overlay.read_owned_file(
           marker,
@@ -243,17 +251,6 @@ module Homebrew
           max_bytes:   MAX_TRANSACTION_MARKER_BYTES,
         )
         contents == "#{id}\n"
-      end
-
-      sig { returns(T::Boolean) }
-      def transaction_owns_final?
-        final_version.directory? && !final_version.symlink? && marker_owned?(final_version)
-      end
-
-      sig { returns(T::Boolean) }
-      def transaction_owns_replacement?
-        candidate = replacement_rack/version
-        candidate.directory? && !candidate.symlink? && marker_owned?(candidate)
       end
 
       sig { void }
@@ -342,6 +339,8 @@ module Homebrew
       # with one directory rename. Recovery therefore sees either no journal or
       # all required metadata; it never mistakes a process killed during setup
       # for a corrupt visible transaction.
+      # Recovery tests verify this publication step separately from the initial lock.
+      # rubocop:disable Homebrew/SingleUseMethod
       sig { void }
       def publish_journal!
         if transaction_dir.exist? || transaction_dir.symlink? ||
@@ -364,6 +363,7 @@ module Homebrew
         Overlay.fsync_directory!(Overlay.transactions_dir)
         Overlay.fsync_directory!(Overlay.transactions_dir.parent)
       end
+      # rubocop:enable Homebrew/SingleUseMethod
 
       sig { params(name: String, value: String).void }
       def write_metadata(name, value)
@@ -375,6 +375,8 @@ module Homebrew
         write_metadata("state", value)
       end
 
+      # The durability validator checks the ordered fsync operations in this method.
+      # rubocop:disable Homebrew/SingleUseMethod
       sig { void }
       def prepare_replacement_rack!
         if replacement_rack.exist?
@@ -402,6 +404,8 @@ module Homebrew
         Overlay.fsync_directory!(@replacement_root.parent)
         Overlay.fsync_directory!(@replacement_root.parent.parent)
       end
+
+      # rubocop:enable Homebrew/SingleUseMethod
 
       # Formulae built from source may embed Formula#prefix. During an overlay
       # transaction that is the staging path, not the path that will be
@@ -515,17 +519,19 @@ module Homebrew
         raise TransactionFailure, "refusing to back up a non-local overlay keg: #{keg_path}" unless safe_keg
 
         @id = T.let("reinstall-#{Process.pid}-#{SecureRandom.hex(8)}", String)
-        @root = T.let(HOMEBREW_CELLAR/".homebrew-overlay-failed"/@id, Pathname)
-        @metadata_formula = T.let(@root/"formula", Pathname)
-        @metadata_version = T.let(@root/"version", Pathname)
-        @metadata_state = T.let(@root/"state", Pathname)
-        @metadata_base_generation = T.let(@root/"committed_base_generation", Pathname)
-        @metadata_replacement_device = T.let(@root/"committed_device", Pathname)
-        @metadata_replacement_inode = T.let(@root/"committed_inode", Pathname)
-        @owner_lock_path = T.let(@root/"owner.lock", Pathname)
-        @backup_version = T.let(@root/"backup"/@formula_name/@version, Pathname)
-        @final_rack = T.let(HOMEBREW_CELLAR/@formula_name, Pathname)
-        @final_version = T.let(@final_rack/@version, Pathname)
+        root = HOMEBREW_CELLAR/".homebrew-overlay-failed"/@id
+        @root = T.let(root, Pathname)
+        @metadata_formula = T.let(@root.join("formula"), Pathname)
+        @metadata_version = T.let(@root.join("version"), Pathname)
+        @metadata_state = T.let(@root.join("state"), Pathname)
+        @metadata_base_generation = T.let(@root.join("committed_base_generation"), Pathname)
+        @metadata_replacement_device = T.let(@root.join("committed_device"), Pathname)
+        @metadata_replacement_inode = T.let(@root.join("committed_inode"), Pathname)
+        @owner_lock_path = T.let(@root.join("owner.lock"), Pathname)
+        backup_version = @root/"backup"/@formula_name/@version
+        @backup_version = T.let(backup_version, Pathname)
+        @final_rack = T.let(HOMEBREW_CELLAR.join(@formula_name), Pathname)
+        @final_version = T.let(@final_rack.join(@version), Pathname)
         @owner_lock = T.let(nil, T.nilable(File))
         @finished = T.let(false, T::Boolean)
       end
@@ -679,7 +685,20 @@ module Homebrew
           raise TransactionFailure, "refusing to restore a committed overlay reinstall: #{@root}"
         end
 
-        prepare_final_rack!
+        expected_base_rack = Overlay.base_cellar/formula_name
+        if @final_rack.symlink?
+          if @final_rack.readlink != expected_base_rack
+            raise TransactionFailure, "refusing to replace a non-inherited formula rack: #{@final_rack}"
+          end
+
+          @final_rack.unlink
+          Overlay.ensure_owned_directory!(@final_rack)
+        elsif !@final_rack.exist?
+          Overlay.ensure_owned_directory!(@final_rack)
+        elsif !@final_rack.directory? || @final_rack.stat.uid != Process.uid
+          raise TransactionFailure, "unsafe overlay reinstall rack: #{@final_rack}"
+        end
+
         if @final_version.symlink?
           expected = Overlay.base_cellar/formula_name/version
           if @final_version.readlink != expected
@@ -795,23 +814,6 @@ module Homebrew
         raise TransactionFailure, "overlay reinstall backup is unavailable: #{backup_version}" unless safe_backup
 
         state.chomp
-      end
-
-      sig { void }
-      def prepare_final_rack!
-        expected_base_rack = Overlay.base_cellar/formula_name
-        if @final_rack.symlink?
-          if @final_rack.readlink != expected_base_rack
-            raise TransactionFailure, "refusing to replace a non-inherited formula rack: #{@final_rack}"
-          end
-
-          @final_rack.unlink
-          Overlay.ensure_owned_directory!(@final_rack)
-        elsif !@final_rack.exist?
-          Overlay.ensure_owned_directory!(@final_rack)
-        elsif !@final_rack.directory? || @final_rack.stat.uid != Process.uid
-          raise TransactionFailure, "unsafe overlay reinstall rack: #{@final_rack}"
-        end
       end
 
       sig { void }
@@ -1059,6 +1061,20 @@ module Homebrew
       raise TransactionFailure, "could not fsync overlay directory #{directory}: #{e.message}"
     end
 
+    sig { params(before: File::Stat, after: File::Stat).returns(T::Boolean) }
+    def self.same_file_identity?(before, after)
+      before.dev == after.dev && before.ino == after.ino && before.mode == after.mode &&
+        before.uid == after.uid && before.nlink == after.nlink
+    end
+    private_class_method :same_file_identity?
+
+    sig { params(before: File::Stat, after: File::Stat).returns(T::Boolean) }
+    def self.unchanged_file?(before, after)
+      same_file_identity?(before, after) && before.size == after.size &&
+        before.mtime == after.mtime && before.ctime == after.ctime
+    end
+    private_class_method :unchanged_file?
+
     sig { params(root: Pathname).void }
     def self.fsync_tree!(root)
       root = root.expand_path
@@ -1071,18 +1087,15 @@ module Homebrew
       directories = T.let([], T::Array[[Pathname, Integer, Integer]])
       root.find do |path|
         path_stat = path.lstat
-        if path_stat.symlink?
-          next
-        elsif path_stat.directory?
-          if path_stat.uid != Process.uid
-            raise TransactionFailure, "unowned overlay durability directory: #{path}"
-          end
+        next if path_stat.symlink?
+
+        if path_stat.directory?
+          raise TransactionFailure, "unowned overlay durability directory: #{path}" if path_stat.uid != Process.uid
 
           directories << [path, path_stat.dev, path_stat.ino]
           next
-        elsif !path_stat.file?
-          raise TransactionFailure, "unsupported overlay durability entry: #{path}"
         end
+        raise TransactionFailure, "unsupported overlay durability entry: #{path}" unless path_stat.file?
 
         flags = File::RDONLY | File::NOFOLLOW
         File.open(path, flags) do |file|
@@ -1096,19 +1109,8 @@ module Homebrew
           file.fsync
           final_descriptor_stat = file.stat
           final_path_stat = path.lstat
-          stable_file = descriptor_stat.dev == final_descriptor_stat.dev &&
-                        descriptor_stat.ino == final_descriptor_stat.ino &&
-                        descriptor_stat.mode == final_descriptor_stat.mode &&
-                        descriptor_stat.uid == final_descriptor_stat.uid &&
-                        descriptor_stat.nlink == final_descriptor_stat.nlink &&
-                        descriptor_stat.size == final_descriptor_stat.size &&
-                        descriptor_stat.mtime == final_descriptor_stat.mtime &&
-                        descriptor_stat.ctime == final_descriptor_stat.ctime &&
-                        final_descriptor_stat.dev == final_path_stat.dev &&
-                        final_descriptor_stat.ino == final_path_stat.ino &&
-                        final_descriptor_stat.mode == final_path_stat.mode &&
-                        final_descriptor_stat.uid == final_path_stat.uid &&
-                        final_descriptor_stat.nlink == final_path_stat.nlink
+          stable_file = unchanged_file?(descriptor_stat, final_descriptor_stat) &&
+                        same_file_identity?(final_descriptor_stat, final_path_stat)
           raise TransactionFailure, "changed overlay durability file: #{path}" unless stable_file
         end
       end
@@ -1144,22 +1146,8 @@ module Homebrew
         file.fsync
         final_descriptor_stat = file.stat
         final_path_stat = path.lstat
-        stable_file = descriptor_stat.dev == final_descriptor_stat.dev &&
-                      descriptor_stat.ino == final_descriptor_stat.ino &&
-                      descriptor_stat.mode == final_descriptor_stat.mode &&
-                      descriptor_stat.uid == final_descriptor_stat.uid &&
-                      descriptor_stat.nlink == final_descriptor_stat.nlink &&
-                      descriptor_stat.size == final_descriptor_stat.size &&
-                      descriptor_stat.mtime == final_descriptor_stat.mtime &&
-                      descriptor_stat.ctime == final_descriptor_stat.ctime &&
-                      final_descriptor_stat.dev == final_path_stat.dev &&
-                      final_descriptor_stat.ino == final_path_stat.ino &&
-                      final_descriptor_stat.mode == final_path_stat.mode &&
-                      final_descriptor_stat.uid == final_path_stat.uid &&
-                      final_descriptor_stat.nlink == final_path_stat.nlink &&
-                      final_descriptor_stat.size == final_path_stat.size &&
-                      final_descriptor_stat.mtime == final_path_stat.mtime &&
-                      final_descriptor_stat.ctime == final_path_stat.ctime
+        stable_file = unchanged_file?(descriptor_stat, final_descriptor_stat) &&
+                      unchanged_file?(final_descriptor_stat, final_path_stat)
         raise TransactionFailure, "changed overlay durability file: #{path}" unless stable_file
       end
       fsync_directory!(path.parent)
@@ -1324,8 +1312,9 @@ module Homebrew
     def self.validate_local_install_target!(formula_name, version)
       return unless inherited_install_target?(formula_name, version)
 
+      target = HOMEBREW_CELLAR/formula_name/version
       raise TransactionFailure, <<~EOS
-        #{HOMEBREW_CELLAR/formula_name/version} is an inherited administrator version inside a local version-union rack.
+        #{target} is an inherited administrator version inside a local version-union rack.
         Refusing to install through that symlink. Remove the local override for #{formula_name}, then retry the install.
       EOS
     end
@@ -1337,7 +1326,11 @@ module Homebrew
 
       rack = HOMEBREW_CELLAR/formula_name
       keg = rack/version
-      rack.directory? && !rack.symlink? && keg.directory? && !keg.symlink?
+      return false unless rack.directory?
+      return false if rack.symlink?
+      return false unless keg.directory?
+
+      !keg.symlink?
     end
 
     sig { params(formula_name: String).returns(T::Boolean) }
@@ -1376,7 +1369,9 @@ module Homebrew
       return false unless active?
 
       kegs = formula.installed_kegs
-      kegs.any? && kegs.all? { |keg| inherited_keg?(keg.to_path) }
+      return false if kegs.empty?
+
+      kegs.all? { |keg| inherited_keg?(keg.to_path) }
     end
 
     sig { params(formula_name: String).returns(T::Boolean) }

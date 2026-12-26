@@ -64,7 +64,7 @@ module InstalledDependents
   def build_dependents_by_name(formulae, installed, removed_kegs: [], kegs_by_full_name: {})
     dependents = T.let({}, T::Hash[String, T::Array[String]])
     names_by_dependency = T.let({}, T::Hash[String, T::Array[String]])
-    selected_keg = lambda do |formula|
+    selected_keg = Kernel.lambda do |formula|
       next formula.any_installed_keg if kegs_by_full_name.empty?
 
       kegs_by_full_name.fetch(formula.full_name) { formula.any_installed_keg }

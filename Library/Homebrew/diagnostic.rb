@@ -684,7 +684,8 @@ module Homebrew
 
         if base_safe && cellar_safe && (drift = Homebrew::Overlay.base_generation_drift).any?
           displayed = drift.first(20).map { |keg| "  #{keg}" }
-          displayed << "  ... and #{drift.length - 20} more" if drift.length > 20
+          remaining = drift.length - displayed.length
+          displayed << "  ... and #{remaining} more" if remaining.positive?
           formulae = drift.map { |keg| keg.parent.basename.to_s }.uniq.sort
           findings << Finding.new(
             <<~EOS,

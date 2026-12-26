@@ -141,14 +141,9 @@ module Homebrew
         Overlay.verify_base_generation!(generation) if generation
       end
 
-      sig { returns(T::Boolean) }
-      def package_committed?
-        @local_keg_committed || @transaction&.finished? || false
-      end
-
       sig { void }
       def raise_transaction_failure!
-        return if package_committed?
+        return if @local_keg_committed || @transaction&.finished?
         return if @base_generation.nil?
 
         verify_base_generation!
